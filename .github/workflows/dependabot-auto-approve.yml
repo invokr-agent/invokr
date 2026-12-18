@@ -42,6 +42,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       pull-requests: write
+      # Disabling auto-merge via GraphQL needs contents: write for GITHUB_TOKEN.
+      contents: write
     steps:
       - run: |
           if [ "$(gh pr view "$PR_URL" --json autoMergeRequest -q '.autoMergeRequest != null')" = true ]; then
