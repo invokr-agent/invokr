@@ -10,7 +10,9 @@ import (
 
 	"github.com/invokr-agent/invokr/capability/sessionstore"
 	"github.com/invokr-agent/invokr/config"
+	"github.com/invokr-agent/invokr/constants"
 	"github.com/invokr-agent/invokr/tools/core"
+	"github.com/invokr-agent/invokr/tools/system/shell"
 	"github.com/invokr-agent/invokr/tools/system/tool_search"
 	"go.uber.org/zap"
 )
@@ -262,6 +264,31 @@ func TestCoreToolPolicyIsCallerScoped(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestInlinePythonRedirectMatchesCodeInterpreterShape: a core code_interpreter
+// is called directly, so the redirect must not advise enabling it — tools.enable
+// refuses protected tools and the model loops on the nested shape.
+func TestInlinePythonRedirectMatchesCodeInterpreterShape(t *testing.T) {
+	inlineCall := &core.ToolCall{Name: "shell", Arguments: json.RawMessage(`{"command":"python3 -c 'print(1)'"}`)}
+	if !shell.InlinePython(inlineCall) {
+		t.Fatal("test call is not inline Python")
+	}
+	t.Run("core tool gets the direct call shape", func(t *testing.T) {
+		c := managementCaller(t, t.TempDir())
+		c.app.App.Tools.Core = []string{constants.CodeInterpreterToolName}
+		_, err := c.ResolveToolCall(context.Background(), inlineCall)
+		if err == nil || err.Error() != "call the `code_interpreter` tool with {\"code\": \"...\"}" {
+			t.Fatalf("direct redirect: %v", err)
+		}
+	})
+	t.Run("optional tool keeps the enable advice", func(t *testing.T) {
+		c := managementCaller(t, t.TempDir())
+		_, err := c.ResolveToolCall(context.Background(), inlineCall)
+		if err == nil || !strings.Contains(err.Error(), `enable it with {"action":"enable","names":["code_interpreter"]}`) {
+			t.Fatalf("optional redirect: %v", err)
+		}
+	})
 }
 
 // approved runs a call as a YOLO session would, so "tools enable" is approved.
