@@ -31,6 +31,9 @@ type SummaryInput struct {
 	// MaxTokens caps the completion's output tokens when > 0 (used by the
 	// recall gate's cheap probe). Zero leaves the provider default.
 	MaxTokens int
+	// NoThink turns thinking off: enable_thinking=false plus the assistant
+	// prefill that closes a Qwen-style think block.
+	NoThink bool
 }
 
 type EmbeddingInput struct {

@@ -391,6 +391,12 @@ func (c *Client) Summarize(ctx context.Context, input SummaryInput) (string, err
 	if input.MaxTokens > 0 {
 		req.MaxOutputTokens = input.MaxTokens
 	}
+	if input.NoThink {
+		// Both switches: some servers honour only the template kwarg, some only
+		// the closed-think prefill.
+		req.Messages = append(req.Messages, inference.AssistantMessage("\n"))
+		req.Extra = map[string]any{"chat_template_kwargs": map[string]any{"enable_thinking": false}}
+	}
 
 	resp, err := c.CompletionOnce(ctx, req)
 	if err != nil {
