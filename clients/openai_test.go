@@ -245,6 +245,49 @@ func TestClient_SummarizeSendsModelAndPrompt(t *testing.T) {
 	}
 }
 
+func TestClient_SummarizeNoThinkPrefill(t *testing.T) {
+	t.Parallel()
+
+	var lastRole, lastContent string
+	var messageCount int
+	var thinking any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Messages []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
+			Kwargs map[string]any `json:"chat_template_kwargs"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Fatalf("failed decoding request: %v", err)
+		}
+		thinking = req.Kwargs["enable_thinking"]
+		messageCount = len(req.Messages)
+		if messageCount > 0 {
+			lastRole = req.Messages[messageCount-1].Role
+			lastContent = req.Messages[messageCount-1].Content
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"x","object":"chat.completion","created":1,"model":"summary-model","choices":[{"index":0,"message":{"role":"assistant","content":"done"},"finish_reason":"stop"}]}`))
+	}))
+	defer server.Close()
+
+	if _, err := NewClient(server.URL).Summarize(context.Background(), SummaryInput{Prompt: "title this", Model: "summary-model", NoThink: true}); err != nil {
+		t.Fatalf("Summarize() returned error: %v", err)
+	}
+	if messageCount != 2 || lastRole != "assistant" || lastContent != "\n" || thinking != false {
+		t.Fatalf("NoThink: expected trailing assistant prefill, got %d messages, last role %q content %q", messageCount, lastRole, lastContent)
+	}
+
+	if _, err := NewClient(server.URL).Summarize(context.Background(), SummaryInput{Prompt: "title this", Model: "summary-model"}); err != nil {
+		t.Fatalf("Summarize() returned error: %v", err)
+	}
+	if messageCount != 1 || lastRole != "user" || thinking != nil {
+		t.Fatalf("without NoThink: expected only the user message, got %d messages, last role %q", messageCount, lastRole)
+	}
+}
+
 func TestClient_Embeddings(t *testing.T) {
 	t.Parallel()
 

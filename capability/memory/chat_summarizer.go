@@ -55,9 +55,9 @@ func (s chatSummarizer) activeModel() string {
 	return cmp.Or(s.models.Model(), s.model)
 }
 
-// titleMaxTokens caps the title completion. Generous enough that a model which
-// ignores the no-think suffix still has room to emit the title after reasoning.
-const titleMaxTokens = 2048
+// titleMaxTokens caps the title completion; thinking is off, so a title needs
+// only a few tokens.
+const titleMaxTokens = 256
 
 // Title generates a one-line label for a transcript. It is plain text, not the
 // memory-extraction schema, so it stays separate from Summarize. The curator
@@ -69,7 +69,7 @@ func (s chatSummarizer) Title(ctx context.Context, lines []string) (string, erro
 		return "", err
 	}
 	raw, err := s.client.Summarize(ctx, clients.SummaryInput{
-		Prompt: prompt, Model: s.activeModel(), MaxTokens: titleMaxTokens})
+		Prompt: prompt, Model: s.activeModel(), MaxTokens: titleMaxTokens, NoThink: true})
 	if err != nil {
 		return "", err
 	}
