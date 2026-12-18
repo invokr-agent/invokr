@@ -577,6 +577,11 @@ func fdTarget(target string) bool {
 }
 
 func wordSource(word *syntax.Word) string {
+	// sh v3.15 yields a zero-part word for an empty brace alternative
+	// (git {fetch,} origin); the printer indexes Parts[0] for its position.
+	if len(word.Parts) == 0 {
+		return ""
+	}
 	var b strings.Builder
 	_ = syntax.NewPrinter().Print(&b, word)
 	return b.String()
