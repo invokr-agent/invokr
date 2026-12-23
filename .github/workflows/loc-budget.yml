@@ -12,7 +12,9 @@ permissions: {}
 
 concurrency:
   group: loc-budget-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'push' }}
+  # A cancelled run stays on the head commit as a failed required check, so only
+  # a new head cancels; label and review events queue instead.
+  cancel-in-progress: ${{ github.event.action == 'synchronize' }}
 
 jobs:
   pr:

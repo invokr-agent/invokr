@@ -287,7 +287,7 @@ func (s *braceScan) word(word *syntax.Word) {
 	seen := 0
 	for expanded, err := range expand.BracesSeq(nil, &clone) {
 		seen++
-		if err != nil || seen > maxBraceExpansions || !s.insideWorkspace(wordSource(expanded)) {
+		if err != nil || seen > maxBraceExpansions || len(expanded.Parts) > 0 && !s.insideWorkspace(wordSource(expanded)) {
 			s.refused = src
 			return
 		}
