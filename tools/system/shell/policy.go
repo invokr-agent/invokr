@@ -533,23 +533,27 @@ func argWords(words []*syntax.Word) ([]string, bool) {
 }
 
 // literalWord returns the word's text when it is made only of literals and
-// quotes — no expansion of any kind.
+// quotes — no expansion of any kind — as bash hands it to the program.
 func literalWord(word *syntax.Word) (string, bool) {
 	if word == nil {
 		return "", false
 	}
+	return literalParts(word.Parts, false)
+}
+
+func literalParts(parts []syntax.WordPart, quoted bool) (string, bool) {
 	var b strings.Builder
-	for _, part := range word.Parts {
+	for _, part := range parts {
 		switch p := part.(type) {
 		case *syntax.Lit:
-			b.WriteString(p.Value)
+			b.WriteString(unescape(p.Value, quoted))
 		case *syntax.SglQuoted:
 			if p.Dollar {
 				return "", false // $'...' still holds escapes; fail closed
 			}
 			b.WriteString(p.Value)
 		case *syntax.DblQuoted:
-			text, ok := literalWord(&syntax.Word{Parts: p.Parts})
+			text, ok := literalParts(p.Parts, true)
 			if !ok {
 				return "", false
 			}
@@ -559,6 +563,24 @@ func literalWord(word *syntax.Word) (string, bool) {
 		}
 	}
 	return b.String(), true
+}
+
+// unescape drops the backslashes bash drops from a literal, so `\/etc/passwd`
+// reads as the absolute path it names and `\-delete` as the flag. Inside
+// double quotes only $, `, " and \ are escapable. Unquoted, a backslash
+// before a glob, brace or tilde character stays: without it the text would
+// read as the expansion the backslash prevented.
+func unescape(lit string, quoted bool) string {
+	var b strings.Builder
+	for i := 0; i < len(lit); i++ {
+		if lit[i] == '\\' && i+1 < len(lit) {
+			if quoted && strings.IndexByte("$`\"\\", lit[i+1]) >= 0 || !quoted && strings.IndexByte("*?[{~", lit[i+1]) < 0 {
+				i++
+			}
+		}
+		b.WriteByte(lit[i])
+	}
+	return b.String()
 }
 
 // fdTarget reports whether a dup target names a file descriptor rather than

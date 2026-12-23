@@ -136,7 +136,7 @@ func TestPolicyRefusesInvalidBashAndEmptyLines(t *testing.T) {
 // bench model reaches for printf and test constantly, and `find -exec cat {} +`
 // carries a literal `{}` that bash never brace-expands.
 func TestPolicyAcceptsBuiltinOnlyLinesAndBareBraces(t *testing.T) {
-	for _, line := range []string{"true", "printf 'hi\\n'", "test -f x", "cd sub", "find . -name '*.py' -exec cat {} +"} {
+	for _, line := range []string{"true", "printf 'hi\\n'", "test -f x", "cd sub", "find . -name '*.py' -exec cat {} +", `find . -exec cat {} \;`} {
 		if _, err := classify(t, line); err != nil {
 			t.Fatalf("%q: %v", line, err)
 		}
@@ -525,6 +525,14 @@ func TestPolicyNothingReachesReadonlyByAccident(t *testing.T) {
 		"cat {/etc/,}passwd",
 		"cat ~/.ssh/id_rsa",
 		"cat < ~/.ssh/id_rsa",
+		// A backslash bash drops must not hide a path, a flag or a command.
+		`cat \/etc/passwd`,
+		`cat .\./outside`,
+		`c\at \/etc/passwd`,
+		`wc -l < \/etc/passwd`,
+		`find . \-delete`,
+		`find . -ex\ec rm {} +`,
+		`git pu\sh`,
 		"coproc ls",
 	}
 	for _, line := range notReadonly {
@@ -538,6 +546,9 @@ func TestPolicyNothingReachesReadonlyByAccident(t *testing.T) {
 	}
 	readonly := []string{
 		"ls",
+		`find . -name \*.py`,
+		`grep foo\ bar f`,
+		`cat \~x a\{b,c\}`,
 		"ls 2>&1",
 		"ls >&2",
 		"ls >&-",
