@@ -706,6 +706,7 @@ func TestBraceExpansionAllowedInArgumentPosition(t *testing.T) {
 		"touch pkg/{a,b}.go":   shellTierWrite,
 		"git {fetch,} origin":  shellTierNetwork,
 		"npm {install,} x":     shellTierNetwork,
+		"cat {} a{}b '{a,b}'":  shellTierReadonly,
 	} {
 		pol, err := classifyLine(line, allowSet(allowed...), allowed, wsp, wsp.Root, false)
 		if err != nil {
@@ -715,7 +716,9 @@ func TestBraceExpansionAllowedInArgumentPosition(t *testing.T) {
 			t.Fatalf("%q: tier = %q, want %q", line, pol.tier, want)
 		}
 	}
-	for _, line := range []string{"cat {/etc/,}passwd", "cat {../,}outside", "{mkdir,rmdir} a"} {
+	// An escaped, quoted or nested brace inside the list does not stop bash
+	// expanding it: `{/etc/passwd,\{}` is `/etc/passwd {`.
+	for _, line := range []string{"cat {/etc/,}passwd", "cat {../,}outside", "{mkdir,rmdir} a", `cat {/etc/passwd,\{}`, `cat {/etc/passwd,'{'}`, `cat {/etc/passwd,{}}`} {
 		if _, err := classifyLine(line, allowSet(allowed...), allowed, wsp, wsp.Root, false); err == nil {
 			t.Fatalf("%q: want a refusal", line)
 		}

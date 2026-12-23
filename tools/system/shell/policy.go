@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -217,10 +216,6 @@ func (w *policyWalker) refuseNode(n syntax.Node) error {
 	return fmt.Errorf("command %q is not allowed: it uses a shell construct the policy does not understand (%T); rewrite it as plain commands", shellCommandLabel(w.line), n)
 }
 
-// expandingBrace matches a brace pair bash would actually expand: one holding
-// a comma list or a `..` range. A bare `{}` (find -exec cat {} +) is a literal.
-var expandingBrace = regexp.MustCompile(`\{[^{}]*(,|\.\.)[^{}]*\}`)
-
 // braceExpansion inspects the brace expansions in a line. It reports the first
 // word the policy cannot admit, and whether an admissible one was seen (the
 // line is then demoted, so the approver sees it).
@@ -237,7 +232,9 @@ var expandingBrace = regexp.MustCompile(`\{[^{}]*(,|\.\.)[^{}]*\}`)
 // The default parser reports `{/etc/,}passwd` as a single Lit, so without this
 // the word reads as a literal workspace-relative path. SplitBraces runs on a
 // copy of the word: syntax.Walk has no case for the BraceExp nodes it would
-// introduce. Heredoc bodies are skipped: bash never brace-expands them, and
+// introduce. It alone decides what expands: it follows bash, so a bare `{}`
+// (find -exec cat {} +) stays a literal while `{/etc/passwd,\{}` is a list.
+// Heredoc bodies are skipped: bash never brace-expands them, and
 // the model's `cat > f.py <<'EOF'` scripts are full of dict literals and
 // f-strings that would otherwise be refused as path expansions (round-6 bench,
 // 21 of 31 shell failures).
@@ -277,7 +274,7 @@ const maxBraceExpansions = 64
 func (s *braceScan) word(word *syntax.Word) {
 	src := wordSource(word)
 	clone := syntax.Word{Parts: slices.Clone(word.Parts)}
-	if !syntax.SplitBraces(&clone) || !expandingBrace.MatchString(src) {
+	if !syntax.SplitBraces(&clone) {
 		return
 	}
 	if strings.Contains(src, "..") {
