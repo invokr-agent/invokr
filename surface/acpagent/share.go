@@ -166,8 +166,7 @@ func (s *Sharer) Changed() {
 			defer cancel()
 			s.changeMu.Lock()
 			defer s.changeMu.Unlock()
-			_ = agent.update(ctx, id, acp.SessionUpdate{CurrentModeUpdate: &acp.CurrentModeUpdate{CurrentModeID: acp.SessionModeID(s.bound.approvals.Policy.Mode())}})
-			_ = agent.update(ctx, id, acp.SessionUpdate{ConfigOptionUpdate: &acp.ConfigOptionUpdate{ConfigOptions: configOptions(s.bound)}})
+			_ = agent.sendState(ctx, id, s.bound)
 		}()
 	}
 }
