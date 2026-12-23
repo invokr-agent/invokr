@@ -47,11 +47,13 @@ type policy struct {
 
 // harmlessBuiltins run inside bash without reaching the allowlist: they touch
 // no file and start no program.
-var harmlessBuiltins = []string{"cd", "true", "false", "test", "[", "[[", "printf", "exit", "return", "break", "continue", ":", "local", "export", "unset", "shift", "read", "set", "wait", "type", "declare", "let", "readonly", "getopts", "times", "help"}
+var harmlessBuiltins = []string{"cd", "true", "false", "test", "[", "[[", "printf", "exit", "return", "break", "continue", ":", "unset", "shift", "read", "set", "wait", "type", "let", "getopts", "times", "help"}
 
 // opaqueBuiltins hide the command they run from the walk, so the line is
-// refused rather than classified.
-var opaqueBuiltins = []string{"eval", "exec", "source", ".", "command", "builtin", "enable", "trap", "hash"}
+// refused rather than classified. The declaration builtins are here because
+// one that reaches a call was quoted or escaped (`\export PATH=x`): the parser
+// made no DeclClause of it, so the assignment gate never saw its names.
+var opaqueBuiltins = []string{"eval", "exec", "source", ".", "command", "builtin", "enable", "trap", "hash", "local", "export", "declare", "readonly", "typeset"}
 
 // classifyLine parses command and walks it. baseDir is the directory the call
 // runs in, used to resolve a workspace script; wsp resolves script paths. With
@@ -184,6 +186,10 @@ func (w *policyWalker) demoteNode(n syntax.Node) bool {
 		if x.Dollar {
 			w.demote(shellTierWrite, "uses a $'...' escape")
 		}
+	case *syntax.DblQuoted:
+		if x.Dollar {
+			w.demote(shellTierWrite, `uses a $"..." translation`)
+		}
 	case *syntax.CmdSubst:
 		w.demote(shellTierWrite, "runs a command substitution")
 	case *syntax.ProcSubst:
@@ -284,7 +290,7 @@ func (s *braceScan) word(word *syntax.Word) {
 	seen := 0
 	for expanded, err := range expand.BracesSeq(nil, &clone) {
 		seen++
-		if err != nil || seen > maxBraceExpansions || len(expanded.Parts) > 0 && !s.insideWorkspace(wordSource(expanded)) {
+		if err != nil || seen > maxBraceExpansions || len(expanded.Parts) > 0 && !s.insideWorkspace(expanded) {
 			s.refused = src
 			return
 		}
@@ -294,7 +300,11 @@ func (s *braceScan) word(word *syntax.Word) {
 
 // insideWorkspace reports whether one enumerated path stays in the workspace:
 // a relative path does by construction, an absolute one only under the root.
-func (s *braceScan) insideWorkspace(path string) bool {
+func (s *braceScan) insideWorkspace(word *syntax.Word) bool {
+	path, literal := literalWord(word)
+	if !literal {
+		path = wordSource(word)
+	}
 	if !filepath.IsAbs(path) {
 		return true
 	}
@@ -567,16 +577,12 @@ func literalParts(parts []syntax.WordPart, quoted bool) (string, bool) {
 
 // unescape drops the backslashes bash drops from a literal, so `\/etc/passwd`
 // reads as the absolute path it names and `\-delete` as the flag. Inside
-// double quotes only $, `, " and \ are escapable. Unquoted, a backslash
-// before a glob, brace or tilde character stays: without it the text would
-// read as the expansion the backslash prevented.
+// double quotes only $, `, " and \ are escapable.
 func unescape(lit string, quoted bool) string {
 	var b strings.Builder
 	for i := 0; i < len(lit); i++ {
-		if lit[i] == '\\' && i+1 < len(lit) {
-			if quoted && strings.IndexByte("$`\"\\", lit[i+1]) >= 0 || !quoted && strings.IndexByte("*?[{~", lit[i+1]) < 0 {
-				i++
-			}
+		if lit[i] == '\\' && i+1 < len(lit) && (!quoted || strings.IndexByte("$`\"\\", lit[i+1]) >= 0) {
+			i++
 		}
 		b.WriteByte(lit[i])
 	}
@@ -744,10 +750,18 @@ func (w *policyWalker) printfAssigns(args []string) error {
 func (w *policyWalker) declClause(d *syntax.DeclClause) error {
 	for _, a := range d.Args {
 		flag, isFlag := literalWord(a.Value)
-		if a.Name == nil && isFlag && namerefFlag(flag) {
+		if a.Name == nil && !isFlag {
+			return fmt.Errorf("command %q is not allowed: %s %s is not literal, so the variable it sets cannot be checked", shellCommandLabel(w.line), d.Variant.Value, wordSource(a.Value))
+		}
+		if a.Name == nil && namerefFlag(flag) {
 			return fmt.Errorf("command %q is not allowed: %s %s declares a nameref, so a later plain assignment can set any variable", shellCommandLabel(w.line), d.Variant.Value, flag)
 		}
-		if a.Name != nil && isFlag {
+		if a.Name == nil {
+			// A quoted "NAME=value" assigns like a bare one but parses without a Name.
+			flag, _, _ = strings.Cut(flag, "=")
+			flag = strings.TrimSuffix(flag, "+")
+		}
+		if isFlag {
 			if err := w.assignsVariable(flag); err != nil {
 				return err
 			}

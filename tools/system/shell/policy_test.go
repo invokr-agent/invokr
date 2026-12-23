@@ -533,6 +533,22 @@ func TestPolicyNothingReachesReadonlyByAccident(t *testing.T) {
 		`find . \-delete`,
 		`find . -ex\ec rm {} +`,
 		`git pu\sh`,
+		`cat \~x`,
+		// A quoted or escaped declaration builtin, or a quoted assignment to
+		// one, sets the variable without an Assign the walk can gate.
+		`\export PATH=/tmp/evil; ls`,
+		`ex\port PATH=/tmp/evil; ls`,
+		`"export" PATH=/tmp/evil; ls`,
+		`\declare -n r=PATH; r=/tmp/evil; ls`,
+		`\readonly PATH=/tmp/evil; ls`,
+		`\local PATH=/tmp/evil; ls`,
+		`export "PATH=/tmp/evil"; ls`,
+		`export 'PATH=x'; ls`,
+		`declare "PATH+=x"; ls`,
+		`export "$x"; ls`,
+		`grep -f/etc/passwd x`,
+		`grep -rf../p x`,
+		`cat $"x"`,
 		"coproc ls",
 	}
 	for _, line := range notReadonly {
@@ -548,7 +564,10 @@ func TestPolicyNothingReachesReadonlyByAccident(t *testing.T) {
 		"ls",
 		`find . -name \*.py`,
 		`grep foo\ bar f`,
-		`cat \~x a\{b,c\}`,
+		`cat a\{b,c\}`,
+		`export "FOO=1"; ls`,
+		`grep -A3 x f`,
+		`head -n5 f`,
 		"ls 2>&1",
 		"ls >&2",
 		"ls >&-",
@@ -729,7 +748,7 @@ func TestBraceExpansionAllowedInArgumentPosition(t *testing.T) {
 	}
 	// An escaped, quoted or nested brace inside the list does not stop bash
 	// expanding it: `{/etc/passwd,\{}` is `/etc/passwd {`.
-	for _, line := range []string{"cat {/etc/,}passwd", "cat {../,}outside", "{mkdir,rmdir} a", `cat {/etc/passwd,\{}`, `cat {/etc/passwd,'{'}`, `cat {/etc/passwd,{}}`} {
+	for _, line := range []string{"cat {/etc/,}passwd", "cat {../,}outside", "{mkdir,rmdir} a", `cat {/etc/passwd,\{}`, `cat {/etc/passwd,'{'}`, `cat {/etc/passwd,{}}`, `cat {\/etc/,}passwd`, `cat {"/etc/",}passwd`} {
 		if _, err := classifyLine(line, allowSet(allowed...), allowed, wsp, wsp.Root, false); err == nil {
 			t.Fatalf("%q: want a refusal", line)
 		}
