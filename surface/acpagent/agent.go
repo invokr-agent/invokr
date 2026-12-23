@@ -67,44 +67,52 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, bus events.Bus, new
 }
 
 func serve(ctx context.Context, a *Agent, bus events.Bus) error {
-	stopUsage := a.registerUsage(bus)
-	defer stopUsage()
+	stopEvents := a.registerEvents(bus)
+	defer stopEvents()
 	latestVersion() // starts the background lookup so the first reply can carry its answer
 	a.conn.Serve(ctx, a)
 	<-a.conn.Done()
 	return a.conn.Err()
 }
 
-// registerUsage forwards the runner's running usage to the client, so the editor
-// meters the context window while a prompt is still running. One handler serves
-// the process; publishUsage decides which sessions are this agent's.
-func (a *Agent) registerUsage(bus events.Bus) func() {
+// registerEvents forwards the running usage, so the editor meters the context
+// window while a prompt is still running, and generated session titles. One
+// handler serves the process; publish decides which sessions are this agent's.
+func (a *Agent) registerEvents(bus events.Bus) func() {
 	if bus == nil {
 		return func() {}
 	}
 	return bus.Register(events.HandlerFunc(func(ctx context.Context, ev events.Event) error {
-		a.publishUsage(ctx, ev)
+		a.publish(ctx, ev)
 		return nil
 	}))
 }
 
-// publishUsage sends the running context as an ACP usage_update. No Cost: invokr's
-// provider.pricing is currency-free and ACP Cost requires an ISO currency code.
-func (a *Agent) publishUsage(ctx context.Context, ev events.Event) {
-	if ev.Type != events.EventUsage || ev.Usage == nil {
-		return
-	}
+func (a *Agent) publish(ctx context.Context, ev events.Event) {
 	id := acp.SessionID(ev.SessionID)
 	if _, served := a.sessions.Load(id); !served {
 		return
 	}
-	usage := *ev.Usage
+	var u acp.SessionUpdate
+	switch {
+	case ev.Type == events.EventUsage && ev.Usage != nil:
+		u.UsageUpdate = usageUpdate(*ev.Usage)
+	case ev.Type == events.EventSessionTitled && ev.Notice != nil:
+		u.SessionInfoUpdate = &acp.SessionInfoUpdate{Title: ev.Notice.Text}
+	}
+	if u.UsageUpdate != nil || u.SessionInfoUpdate != nil {
+		_ = a.update(context.WithoutCancel(ctx), id, u)
+	}
+}
+
+// usageUpdate is the running context, nil when unknown. No Cost: invokr's
+// provider.pricing is currency-free and ACP Cost requires a currency or unit.
+func usageUpdate(usage turn.TokenUsage) *acp.UsageUpdate {
 	if !usage.Available || usage.ContextWindowTokens <= 0 {
-		return
+		return nil
 	}
 	used := usage.LatestPromptTokens + usage.LatestCompletionTokens
-	_ = a.update(context.WithoutCancel(ctx), id, acp.SessionUpdate{UsageUpdate: &acp.UsageUpdate{
-		Used: uint64(used), Size: uint64(usage.ContextWindowTokens)}})
+	return &acp.UsageUpdate{Used: uint64(used), Size: uint64(usage.ContextWindowTokens)}
 }
 
 func (a *Agent) Initialize(context.Context, acp.InitializeRequest) (acp.InitializeResponse, error) {
@@ -160,7 +168,7 @@ func (a *Agent) NewSession(ctx context.Context, req acp.NewSessionRequest) (acp.
 func (a *Agent) session(id acp.SessionID) (*chatSession, error) {
 	v, ok := a.sessions.Load(id)
 	if !ok {
-		return nil, acp.NewError(acp.ErrInvalidParams, fmt.Sprintf("acp: unknown session %q", id))
+		return nil, acp.SessionNotFound(id)
 	}
 	return v.(*chatSession), nil
 }

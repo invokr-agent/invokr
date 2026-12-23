@@ -41,6 +41,8 @@ const (
 	// (and again whenever /profile replaces the base prompt). Observation
 	// only: nothing in the request path reads it.
 	EventSystemPrompt EventType = "system_prompt"
+	// EventSessionTitled carries a session's new title as a Notice.
+	EventSessionTitled EventType = "session_titled"
 )
 
 type Event struct {
@@ -195,6 +197,10 @@ func Notice(ctx context.Context, d Dispatcher, sessionID, parentSessionID, text 
 
 func Steered(ctx context.Context, d Dispatcher, sessionID, parentSessionID, text string) {
 	emit(ctx, d, Event{Type: EventSteered, SessionID: sessionID, ParentSessionID: parentSessionID, Notice: &NoticePayload{Text: text}})
+}
+
+func SessionTitled(ctx context.Context, d Dispatcher, sessionID, title string) {
+	emit(ctx, d, Event{Type: EventSessionTitled, SessionID: sessionID, Notice: &NoticePayload{Text: title}})
 }
 
 func emit(ctx context.Context, d Dispatcher, event Event) {

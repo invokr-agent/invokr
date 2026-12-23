@@ -177,7 +177,11 @@ func (c *curator) titleSession(ctx context.Context, store *sessionstore.Store, g
 	if err != nil {
 		return err
 	}
-	return store.SetTitle(id, title)
+	if err := store.SetTitle(id, title); err != nil {
+		return err
+	}
+	events.SessionTitled(ctx, c.manager.events, id, store.Title(id))
+	return nil
 }
 
 // HandleEvent is the event-driven write path: append the raw turn and — every

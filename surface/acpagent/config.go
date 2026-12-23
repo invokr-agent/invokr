@@ -29,6 +29,7 @@ var reasoningLevels = []string{"default", "none", "minimal", "low", "medium", "h
 const (
 	configModel     acp.SessionConfigID = "model"
 	configReasoning acp.SessionConfigID = "reasoning"
+	configMode      acp.SessionConfigID = "mode"
 	listModelsWait                      = 3 * time.Second
 )
 
@@ -75,7 +76,10 @@ func (a *Agent) setMode(ctx context.Context, id acp.SessionID, sess *chatSession
 	if err := sess.approvals.Policy.SetMode(approval.Mode(mode)); err != nil {
 		return err
 	}
-	return a.update(ctx, id, acp.SessionUpdate{CurrentModeUpdate: &acp.CurrentModeUpdate{CurrentModeID: acp.SessionModeID(mode)}})
+	if err := a.update(ctx, id, acp.SessionUpdate{CurrentModeUpdate: &acp.CurrentModeUpdate{CurrentModeID: acp.SessionModeID(mode)}}); err != nil {
+		return err
+	}
+	return a.update(ctx, id, acp.SessionUpdate{ConfigOptionUpdate: &acp.ConfigOptionUpdate{ConfigOptions: configOptions(sess)}})
 }
 
 func (a *Agent) modeText(ctx context.Context, id acp.SessionID, sess *chatSession, input string) (string, bool) {
@@ -114,6 +118,8 @@ func (a *Agent) SetSessionConfigOption(ctx context.Context, req acp.SetSessionCo
 		ms.SetModel(value)
 	case req.ConfigID == configReasoning && canReason:
 		err = rs.SetReasoningEffort(value)
+	case req.ConfigID == configMode:
+		err = a.setMode(ctx, req.SessionID, sess, value)
 	default:
 		err = fmt.Errorf("acp: unknown config option %q", req.ConfigID)
 	}
@@ -149,20 +155,39 @@ func configOptions(sess *chatSession) []acp.SessionConfigOption {
 		if !slices.Contains(models, current) {
 			models = append(slices.Clone(models), current) // switched by /model or /profile
 		}
-		out = append(out, selectConfig(configModel, "Model", acp.SessionConfigOptionCategoryModel, current, models))
+		out = append(out, selectConfig(configModel, "Model", acp.SessionConfigOptionCategoryModel, current, plainOptions(models)))
 	}
 	if rs, ok := sess.IdentifiedSession.(reasoningSession); ok {
 		level := cmp.Or(rs.ReasoningEffort().Level, "default")
-		out = append(out, selectConfig(configReasoning, "Reasoning", acp.SessionConfigOptionCategoryThoughtLevel, level, reasoningLevels))
+		out = append(out, selectConfig(configReasoning, "Reasoning", acp.SessionConfigOptionCategoryThoughtLevel, level, plainOptions(reasoningLevels)))
 	}
-	return out
+	return append(out, modeConfig(string(sess.approvals.Policy.Mode())))
 }
 
-func selectConfig(id acp.SessionConfigID, name string, category acp.SessionConfigOptionCategory, current string, values []string) acp.SessionConfigOption {
+// modeConfig repeats modeState as an option: a client that reads config options
+// ignores modes.
+func modeConfig(current string) acp.SessionConfigOption {
+	var options []acp.SessionConfigSelectOption
+	listed := false
+	for _, m := range modes {
+		listed = listed || string(m.ID) == current
+		options = append(options, acp.SessionConfigSelectOption{Value: acp.SessionConfigValueID(m.ID), Name: m.Name, Description: m.Description})
+	}
+	if !listed { // the host may run in yolo, which no client can pick
+		options = append(options, plainOptions([]string{current})...)
+	}
+	return selectConfig(configMode, "Mode", acp.SessionConfigOptionCategoryMode, current, options)
+}
+
+func plainOptions(values []string) []acp.SessionConfigSelectOption {
 	options := make([]acp.SessionConfigSelectOption, len(values))
 	for i, v := range values {
 		options[i] = acp.SessionConfigSelectOption{Value: acp.SessionConfigValueID(v), Name: v}
 	}
+	return options
+}
+
+func selectConfig(id acp.SessionConfigID, name string, category acp.SessionConfigOptionCategory, current string, options []acp.SessionConfigSelectOption) acp.SessionConfigOption {
 	currentJSON, _ := json.Marshal(current)
 	optionsJSON, _ := json.Marshal(options)
 	return acp.SessionConfigOption{ID: id, Name: name, Category: category, Type: "select", CurrentValue: currentJSON, Options: optionsJSON}

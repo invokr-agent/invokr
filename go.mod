@@ -15,7 +15,7 @@ require (
 	github.com/dustin/go-humanize v1.1.0
 	github.com/gofrs/flock v0.13.2
 	github.com/google/uuid v1.6.0
-	github.com/invokr-agent/acp v0.1.0
+	github.com/invokr-agent/acp v0.1.1-0.20261223110439-70e3af267a96
 	github.com/pressly/goose/v3 v3.30.2
 	github.com/rivo/uniseg v0.4.8-0.20261110175422-3a370411ca06
 	github.com/rivt-ai/go-inference-router v0.9.1

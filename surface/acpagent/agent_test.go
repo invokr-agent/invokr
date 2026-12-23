@@ -40,6 +40,9 @@ func (s *stubSession) Send(ctx context.Context, text string) (turn.AgentResponse
 		return turn.AgentResponse{}, errors.New("model call aborted")
 	case "fail":
 		return turn.AgentResponse{}, errors.New("provider down")
+	case "title probe":
+		events.SessionTitled(ctx, s.bus, s.id, "Listing files")
+		return turn.AgentResponse{Message: "titled"}, nil
 	case "usage probe":
 		// The real runner publishes the running usage after each model call; the
 		// stub does the same so the client sees it before the answer.
@@ -331,6 +334,54 @@ func TestUsageUpdateArrivesMidTurn(t *testing.T) {
 	}
 }
 
+func TestGeneratedTitleReachesClient(t *testing.T) {
+	client := &stubClient{decide: selectOption(0)}
+	cc := connect(t, client)
+	if _, err := prompt(cc, newSession(t, cc), "title probe"); err != nil {
+		t.Fatal(err)
+	}
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if u := client.updates[0].SessionInfoUpdate; u == nil || u.Title != "Listing files" {
+		t.Fatalf("first update = %+v, want the session title", client.updates[0])
+	}
+}
+
+// Clients that read config options ignore modes, so the mode must be in both and stay in sync.
+func TestModeConfigOption(t *testing.T) {
+	client := &stubClient{decide: selectOption(0)}
+	cc := connect(t, client)
+	id := newSession(t, cc)
+	resp, err := cc.SetSessionConfigOption(context.Background(), acp.SetSessionConfigOptionRequest{SessionID: id, ConfigID: configMode, Value: json.RawMessage(`"plan"`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := resp.ConfigOptions[len(resp.ConfigOptions)-1]; o.ID != configMode || o.Category != acp.SessionConfigOptionCategoryMode || string(o.CurrentValue) != `"plan"` {
+		t.Fatalf("mode option = %+v, want plan", o)
+	}
+	if _, err := cc.SetSessionConfigOption(context.Background(), acp.SetSessionConfigOptionRequest{SessionID: id, ConfigID: configMode, Value: json.RawMessage(`"yolo"`)}); err == nil {
+		t.Fatal("set_config_option accepted yolo")
+	}
+	if _, err := prompt(cc, id, "/mode auto"); err != nil {
+		t.Fatal(err)
+	}
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	var mode, option string
+	for _, u := range client.updates {
+		if u.CurrentModeUpdate != nil {
+			mode = string(u.CurrentModeUpdate.CurrentModeID)
+		}
+		if u.ConfigOptionUpdate != nil {
+			options := u.ConfigOptionUpdate.ConfigOptions
+			option = string(options[len(options)-1].CurrentValue)
+		}
+	}
+	if mode != "auto" || option != `"auto"` {
+		t.Fatalf("after /mode auto: mode %s, option %s", mode, option)
+	}
+}
+
 func TestPromptErrors(t *testing.T) {
 	cc := connect(t, &stubClient{decide: selectOption(0)})
 	id := newSession(t, cc)
@@ -340,7 +391,7 @@ func TestPromptErrors(t *testing.T) {
 		want string
 		code acp.ErrorCode
 	}{
-		{"unknown session", acp.PromptRequest{SessionID: "nope", Prompt: []acp.ContentBlock{{Text: &acp.TextContent{Text: "hi"}}}}, "unknown session", acp.ErrInvalidParams},
+		{"unknown session", acp.PromptRequest{SessionID: "nope", Prompt: []acp.ContentBlock{{Text: &acp.TextContent{Text: "hi"}}}}, "session not found", acp.ErrResourceNotFound},
 		{"send error", acp.PromptRequest{SessionID: id, Prompt: []acp.ContentBlock{{Text: &acp.TextContent{Text: "fail"}}}}, "model request failed", acp.ErrInternalError},
 		{"non-text block", acp.PromptRequest{SessionID: id, Prompt: []acp.ContentBlock{{Image: &acp.ImageContent{Data: "x", MIMEType: "image/png"}}}}, "only text", acp.ErrInvalidParams},
 	} {
