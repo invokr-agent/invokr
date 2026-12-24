@@ -411,7 +411,7 @@ func (w *policyWalker) skipWrapperFlags(wrapper string, rest []*syntax.Word, val
 	flagValue := false
 	for len(rest) > 0 {
 		word, ok := literalWord(rest[0])
-		if _, splits := splitBraces(rest[0]); splits || !ok && !(flagValue && quotedWord(rest[0])) {
+		if _, splits := splitBraces(rest[0]); splits || !ok && (!flagValue || !quotedWord(rest[0])) {
 			return nil, fmt.Errorf("command %q is not allowed: %s's arguments are not literal, so the command it runs cannot be checked", shellCommandLabel(w.line), wrapper)
 		}
 		if !flagValue && !strings.HasPrefix(word, "-") {
@@ -825,29 +825,39 @@ func quotedName(builtin string, word *syntax.Word) (string, bool) {
 // names a loader variable, which is how a nameref is pointed at one.
 func (w *policyWalker) declClause(d *syntax.DeclClause) error {
 	for _, a := range d.Args {
-		flag, isFlag := literalWord(a.Value)
-		if a.Name == nil && !isFlag {
-			flag, isFlag = quotedName(d.Variant.Value, a.Value)
-		}
-		if a.Name == nil && (!isFlag || nameNotPlain.MatchString(flag)) {
-			return fmt.Errorf("command %q is not allowed: %s %s does not name one literal variable, so what it sets cannot be checked", shellCommandLabel(w.line), d.Variant.Value, wordSource(a.Value))
-		}
-		if a.Name == nil && namerefFlag(flag) {
-			return fmt.Errorf("command %q is not allowed: %s %s declares a nameref, so a later plain assignment can set any variable", shellCommandLabel(w.line), d.Variant.Value, flag)
-		}
+		name, literal := literalWord(a.Value)
 		if a.Name == nil {
-			w.evaluatingFlag(flag)
-			// A quoted "NAME=value" assigns like a bare one but parses without a Name.
-			flag, _, _ = strings.Cut(flag, "=")
-			flag = strings.TrimSuffix(flag, "+")
+			var err error
+			if name, err = w.unnamedDecl(d.Variant.Value, a.Value); err != nil {
+				return err
+			}
+			literal = true
 		}
-		if isFlag {
-			if err := w.assignsVariable(flag); err != nil {
+		if literal {
+			if err := w.assignsVariable(name); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+// unnamedDecl checks a declaration's flag, or a quoted "NAME=value", which
+// assigns like a bare one but parses without a Name. It returns that name.
+func (w *policyWalker) unnamedDecl(builtin string, word *syntax.Word) (string, error) {
+	flag, ok := literalWord(word)
+	if !ok {
+		flag, ok = quotedName(builtin, word)
+	}
+	if !ok || nameNotPlain.MatchString(flag) {
+		return "", fmt.Errorf("command %q is not allowed: %s %s does not name one literal variable, so what it sets cannot be checked", shellCommandLabel(w.line), builtin, wordSource(word))
+	}
+	if namerefFlag(flag) {
+		return "", fmt.Errorf("command %q is not allowed: %s %s declares a nameref, so a later plain assignment can set any variable", shellCommandLabel(w.line), builtin, flag)
+	}
+	w.evaluatingFlag(flag)
+	name, _, _ := strings.Cut(flag, "=")
+	return strings.TrimSuffix(name, "+"), nil
 }
 
 // evaluatingFlag demotes a clause whose -i, -a or -A makes bash evaluate the
