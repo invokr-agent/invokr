@@ -226,8 +226,12 @@ only as long as the process, in the workspace invokr was started in.
 Context is metered while a prompt runs, not only when it ends: after every model
 call invokr sends an ACP `usage_update` (`used` = prompt+completion in context,
 `size` = the provider's window). No `cost` is carried — invokr's `provider.pricing`
-is currency-free while ACP cost requires an ISO currency code. The prompt response
+is currency-free while ACP cost requires a currency or unit. The prompt response
 that ends the turn is unchanged by these updates.
+
+Model, reasoning effort and approval mode are ACP config options; the mode is also
+sent as a session mode for clients that only read those. When invokr titles a session,
+the client gets the title in a `session_info_update`.
 
 Telegram, Signal and Matrix are handled by [agent-relay](https://github.com/invokr-agent/agent-relay)
 (v0.4.0), a separate repository that drives this command:

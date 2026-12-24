@@ -6,6 +6,7 @@ import (
 
 	"github.com/invokr-agent/invokr/capability/memory/summary"
 	"github.com/invokr-agent/invokr/capability/sessionstore"
+	"github.com/invokr-agent/invokr/platform/events"
 )
 
 // fakeTitler satisfies both memorySummarizer and titler.
@@ -26,6 +27,15 @@ func (f *fakeTitler) Title(_ context.Context, lines []string) (string, error) {
 	return "Generated title", nil
 }
 
+// titleRecorder keeps the last session_titled event.
+type titleRecorder string
+
+func (r *titleRecorder) Dispatch(_ context.Context, ev events.Event) {
+	if ev.Type == events.EventSessionTitled {
+		*r = titleRecorder(ev.SessionID + ": " + ev.Notice.Text)
+	}
+}
+
 func newTitleCurator(t *testing.T, gen memorySummarizer, noTitles bool) (*curator, *sessionstore.Store) {
 	t.Helper()
 	store := sessionstore.New(t.TempDir())
@@ -40,12 +50,17 @@ func newTitleCurator(t *testing.T, gen memorySummarizer, noTitles bool) (*curato
 func TestCloseTitlesCuratedSessions(t *testing.T) {
 	gen := &fakeTitler{}
 	c, store := newTitleCurator(t, gen, false)
+	var titled titleRecorder
+	c.manager.events = &titled
 	c.queueTitle("s1")
 	if err := c.Close(); err != nil {
 		t.Fatal(err)
 	}
 	if got := store.Title("s1"); got != "Generated title" {
 		t.Fatalf("title = %q, want %q", got, "Generated title")
+	}
+	if titled != "s1: Generated title" {
+		t.Fatalf("titled event = %q", titled)
 	}
 	if gen.calls != 1 {
 		t.Fatalf("title calls = %d, want 1", gen.calls)
