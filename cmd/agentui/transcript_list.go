@@ -4,6 +4,8 @@ import (
 	"strconv"
 
 	"github.com/antonikliment/tuikit"
+	"github.com/invokr-agent/invokr/capability/approval"
+	"github.com/invokr-agent/invokr/surface/ui"
 )
 
 // transcriptItem adapts Invokr's messages to tuikit's windowed list.
@@ -24,6 +26,12 @@ func (m *model) transcriptItems() []tuikit.ListItem {
 	items = append(items, transcriptItem{id: "intro", rev: boolRev(relayRunning.Load()), render: func(width int) string {
 		return renderIntro(width, m.height)
 	}})
+	if len(m.chatLog.messages) == 0 {
+		m.chat.Invalidate("start") // it names the current mode
+		items = append(items, transcriptItem{id: "start", render: func(width int) string {
+			return "\n" + ui.Invokr.Muted.Render(wrapText(m.startHints(), width)) + "\n"
+		}})
+	}
 	for idx := range m.chatLog.messages {
 		msg := &m.chatLog.messages[idx]
 		id := messageItemID(msg.id)
@@ -47,6 +55,22 @@ func (m *model) transcriptItems() []tuikit.ListItem {
 	m.chat.Invalidate("tail")
 	items = append(items, transcriptItem{id: "tail", render: func(int) string { return "\n" + m.chatTail() + "\n" }})
 	return items
+}
+
+// modeHints says what the agent does without asking. YOLO has its own banner.
+var modeHints = map[approval.Mode]string{
+	approval.Manual: "Manual mode: invokr asks before it edits files or runs commands that write.",
+	approval.Auto:   "Auto mode: invokr edits files in this project without asking; it asks before network use and publishing.",
+	approval.Plan:   "Plan mode: invokr reads and checks, and changes nothing.",
+}
+
+// startHints is what a new user needs to begin, shown until the first message.
+func (m *model) startHints() string {
+	hints := "Ask for a change, or try:  explain this project\n/  commands    @  attach a file    " + m.keys.Help.Help().Key + "  keys"
+	if mode := modeHints[m.policy.Mode()]; mode != "" {
+		hints += "\n" + mode + "  " + m.keys.CycleMode.Help().Key + " changes the mode"
+	}
+	return hints
 }
 
 func boolRev(b bool) int {
