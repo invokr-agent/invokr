@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/invokr-agent/invokr/constants"
 )
@@ -343,4 +344,78 @@ func TestPinnedTurnFollowsSessionMode(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A grant answers an installed tool's network prompt in Auto, within its own limits.
+func TestGrantCoversInstalledToolInAutoAndManual(t *testing.T) {
+	const args = `{"expression":"2+2"}`
+	base := Request{Tool: "calculate", Tier: "read", Subject: args, Confined: true, Network: true, NetworkGrantable: true}
+	for name, tc := range map[string]struct {
+		grant          func(*Grant)
+		req            func(*Request)
+		prompt, denied bool
+	}{
+		"same call":       {},
+		"other arguments": {req: func(r *Request) { r.Subject = `{"expression":"3+3"}` }, prompt: true},
+		"longer":          {req: func(r *Request) { r.Subject = args + " x" }, prompt: true},
+		"other tool":      {req: func(r *Request) { r.Tool = "weather" }, prompt: true},
+		"other tier":      {req: func(r *Request) { r.Tier = "read, network" }, prompt: true},
+		"expired":         {grant: func(g *Grant) { g.ExpiresAt = time.Now().Add(-time.Minute) }, prompt: true},
+		"other project":   {grant: func(g *Grant) { g.Workspace = "/other" }, prompt: true},
+		"denied":          {grant: func(g *Grant) { g.Deny = true }, denied: true},
+	} {
+		for _, mode := range []Mode{Manual, Auto} {
+			t.Run(name+"/"+string(mode), func(t *testing.T) {
+				pattern, ok := DerivePattern(args)
+				if !ok {
+					t.Fatal("no pattern")
+				}
+				grant := Grant{Tool: "calculate", Tier: "read", ArgPattern: pattern, Scope: ScopeWorkspace, ExpiresAt: time.Now().Add(time.Hour)}
+				req := base
+				if tc.grant != nil {
+					tc.grant(&grant)
+				}
+				if tc.req != nil {
+					tc.req(&req)
+				}
+				store := newTestStore(t)
+				store.SetWorkspace("/project")
+				mustAdd(t, store, grant)
+				if prompted, err := authorizeWith(t, mode, store, req); prompted != tc.prompt || (err != nil) != tc.denied {
+					t.Fatalf("prompted=%v err=%v", prompted, err)
+				}
+			})
+		}
+	}
+	store := newTestStore(t)
+	mustAdd(t, store, Grant{Tool: "calculate", ArgPattern: args, ExpiresAt: time.Now().Add(time.Hour)})
+	for name, change := range map[string]func(*Request){
+		"network not grantable": func(r *Request) { r.NetworkGrantable = false },
+		"always_ask":            func(r *Request) { r.RequiresScopedApproval = true },
+		"protected":             func(r *Request) { r.Protected = true },
+		"publishes":             func(r *Request) { r.Publishes = true },
+	} {
+		req := base
+		change(&req)
+		if prompted, err := authorizeWith(t, Auto, store, req); !prompted || err != nil {
+			t.Errorf("%s: prompted=%v err=%v, want a prompt", name, prompted, err)
+		}
+	}
+	base.AlwaysAsk = true
+	if prompted, err := authorizeWith(t, Manual, store, base); !prompted || err != nil {
+		t.Errorf("always_ask in Manual: prompted=%v err=%v, want a prompt", prompted, err)
+	}
+}
+
+func authorizeWith(t *testing.T, mode Mode, store *Store, req Request) (prompted bool, err error) {
+	t.Helper()
+	p := NewPolicy(mode, false)
+	p.SetStore(store, nil)
+	ctx, done := p.Begin(context.Background(), req)
+	defer done()
+	_, err = Authorize(ctx, modeApprover(func(context.Context, Request) (Decision, error) {
+		prompted = true
+		return Decision{Approved: true}, nil
+	}), req, true)
+	return prompted, err
 }

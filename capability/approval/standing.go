@@ -309,7 +309,7 @@ func (s *Store) find(req Request, now time.Time) (Grant, bool) {
 	if g, ok := first(true); ok {
 		return g, true
 	}
-	if s.excluded[req.Tool] {
+	if s.excluded[req.Tool] || req.AlwaysAsk {
 		return Grant{}, false
 	}
 	return first(false)
@@ -521,7 +521,16 @@ func tierFlagName(tier string) string {
 // `go test ./...` grants `go test *`. It reports false when nothing grantable
 // remains — a subject that starts with a metacharacter, a word containing
 // "..", or a prefix too short to be a meaningful grant.
+//
+// JSON arguments grant exactly themselves: their words are no command prefix.
+// One holding a '*' is refused, as the '*' would match other arguments.
 func DerivePattern(subject string) (string, bool) {
+	if strings.HasPrefix(subject, "{") {
+		if strings.Contains(subject, "*") || strings.TrimSpace(subject) != subject || validatePattern(subject) != nil {
+			return "", false
+		}
+		return subject, true
+	}
 	if i := strings.IndexAny(subject, patternMetachars); i >= 0 {
 		subject = subject[:i]
 	}

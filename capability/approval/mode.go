@@ -343,13 +343,13 @@ func (s *callState) decide(req Request, ask bool) (Decision, bool) {
 	if s.mode == Manual && !ask {
 		return Decision{Approved: true}, true
 	}
-	if needsScopedApproval(s.mode, req, publish, network) {
+	if needsScopedApproval(s.mode, req, publish, network || req.NetworkGrantable) {
 		return Decision{}, false
 	}
 	if d, ok := store.Decide(req); ok {
 		return d, true
 	}
-	if autoApproved(s.mode, req) {
+	if autoApproved(s.mode, req, publish, network) {
 		return Decision{Approved: true, Reason: string(s.mode) + " session policy"}, true
 	}
 	return Decision{}, false
@@ -391,9 +391,9 @@ func readOnlyCall(req Request) bool {
 }
 
 // autoApproved is the session policy's own yes for reads and confined work;
-// a read outside the workspace never gets it.
-func autoApproved(mode Mode, req Request) bool {
-	return mode != Manual && !req.Outside && (req.ReadOnly || req.Confined)
+// a read outside the workspace never gets it, nor does network only a grant may answer.
+func autoApproved(mode Mode, req Request, publish, network bool) bool {
+	return mode != Manual && !req.Outside && (req.ReadOnly || req.Confined) && !needsScopedApproval(mode, req, publish, network)
 }
 
 func blockedInPlan(req Request) bool {

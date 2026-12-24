@@ -196,34 +196,66 @@ func dynamicToolboxTool(tool *executableTool, approver approval.Approver) core.D
 	return core.DynamicNativeTool{
 		Spec: spec,
 		Handler: func(ctx context.Context, call *core.ToolCall) (string, error) {
-			local := *tool
-			if approval.ModeFromContext(ctx) == approval.Auto {
-				local.Metadata.Capabilities.Network = true
-			}
+			// Auto asks as if the tool used the network; the run gets it only when
+			// the manifest declares it or the session allows it. A confined read
+			// runs unasked, so not even the session gives it network.
+			local, asked := *tool, *tool
+			networked := approval.ModeFromContext(ctx) == approval.Auto && !tool.confinedRead()
+			asked.Metadata.Capabilities.Network = tool.Metadata.Capabilities.Network || networked
 			// Schema validation precedes both approval and exec: a call the
 			// manifest's own schema rejects must never spawn the plugin, and
 			// must never spend a human's approval prompt either.
 			if err := core.ValidateArgs(tool.Parameters, call.Arguments); err != nil {
 				return "", &core.ToolError{Code: "invalid_arguments", Err: err, Payload: fmt.Sprintf("invalid arguments for %s: %v", tool.Name, err)}
 			}
-			if err := approveToolboxCall(ctx, approver, &local, call); err != nil {
+			if err := approveToolboxCall(ctx, approver, &asked, call); err != nil {
 				return "", err
 			}
-			return local.Invoke(ctx, call)
+			// Read after the prompt: the session may turn network off while it waits.
+			local.Metadata.Capabilities.Network = tool.Metadata.Capabilities.Network || networked && approval.AutoNetworkAllowed(ctx)
+			out, err := local.Invoke(ctx, call)
+			if err != nil && !local.Metadata.Capabilities.Network && unresolvedName(err.Error()) {
+				err = fmt.Errorf("%w\n%s ran without network; if it needs network, declare capabilities.network in its manifest", err, tool.Name)
+			}
+			return out, err
 		},
 	}
+}
+
+// confinedRead reports a call held to what code_interpreter may do unasked in
+// Auto: sandboxed, offline, nothing on the host writable, no secret in reach.
+// Go tools share a writable build cache and daemons a state directory.
+func (p *executableTool) confinedRead() bool {
+	caps := p.Metadata.Capabilities
+	if !p.unattended() || !sandbox.Available() || caps.Network || caps.WritesWorkspace || p.daemon || p.Runtime == "go" {
+		return false
+	}
+	_, err := os.Lstat(filepath.Join(p.dir, secretsFile))
+	return errors.Is(err, os.ErrNotExist) && len(p.credentials) == 0 && len(p.config.Env) == 0 && p.config.IsolateHostEnv()
+}
+
+// unattended reports a policy that lets Auto run a confined read without a person or a grant.
+func (p *executableTool) unattended() bool {
+	return p.Metadata.Policy.Approval == "" || p.Metadata.Policy.Approval == constants.ApprovalPolicyAuto
+}
+
+// unresolvedName spots a failed DNS lookup as Python, Node and Go word it.
+func unresolvedName(text string) bool {
+	return slices.ContainsFunc([]string{"name resolution", "getaddrinfo", "dial tcp: lookup"}, func(s string) bool { return strings.Contains(text, s) })
 }
 
 func approveToolboxCall(ctx context.Context, approver approval.Approver, tool *executableTool, call *core.ToolCall) error {
 	req := approval.Request{ // ask_once: unconfined, so Auto needs a grant or prompt; always_ask: prompt every call.
 		Subject: string(call.Arguments), Confined: sandbox.Available() && tool.Metadata.Policy.Approval != constants.ApprovalPolicyAskOnce, RequiresScopedApproval: tool.Metadata.Policy.Approval == constants.ApprovalPolicyAlwaysAsk, Writes: tool.Metadata.Capabilities.WritesWorkspace, Network: tool.Metadata.Capabilities.Network,
-		Tool: tool.Name, Reason: "toolbox tool policy requires approval",
+		AlwaysAsk:        tool.Metadata.Policy.Approval == constants.ApprovalPolicyAlwaysAsk,
+		NetworkGrantable: sandbox.Available(), // else nothing holds the run to its declared network
+		Tool:             tool.Name, Reason: "toolbox tool policy requires approval",
 		Tier:    strings.Join(tool.Metadata.Policy.Tiers, ", "),
 		Summary: fmt.Sprintf("Run toolbox tool %s", tool.Name),
 		Details: fmt.Sprintf("Tool: %s\nPolicy: %s\nTiers: %s\nRuntime: %s\nDirectory: %s\nArguments: %s", tool.Name, tool.Metadata.Policy.Approval, strings.Join(tool.Metadata.Policy.Tiers, ", "), tool.Runtime, tool.Metadata.PluginDir, string(call.Arguments)),
 	}
 	decision := core.Ask(req)
-	if tool.Metadata.Policy.Approval == "" || tool.Metadata.Policy.Approval == constants.ApprovalPolicyAuto {
+	if tool.unattended() {
 		decision = core.Automatic(req)
 	}
 	return core.EnforceApproval(ctx, approver, tool.ToolSpec, decision)
@@ -259,6 +291,9 @@ func (p *executableTool) invokeDaemonTool(ctx context.Context, command string, e
 	}
 	env = core.WithEnvValue(env, "INVOKR_SESSION_ID", sessionID)
 	modeID := sessionID + "|" + string(approval.ModeFromContext(ctx))
+	if !p.Metadata.Capabilities.Network {
+		modeID += "|offline" // /network can change it while a daemon lives
+	}
 	stateDir, err := p.daemonStateDir(env, modeID)
 	if err != nil {
 		return "", err

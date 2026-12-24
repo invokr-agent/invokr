@@ -663,6 +663,9 @@ func (m *model) alwaysAllow(req approval.Request) (tea.Model, tea.Cmd) {
 // only thing standing rules match on) rather than being it: `go test ./x`
 // grants `go test *`. An error means "a" is not offered for this request.
 func grantPattern(req approval.Request) (string, error) {
+	if req.AlwaysAsk {
+		return "", errors.New("always_ask tools are never offered \"always\"; approve with y")
+	}
 	// A tool that names its own grant pattern (an outside-read directory, a
 	// push of one branch) is grantable even when it publishes.
 	if req.GrantPattern != "" && !req.Protected {
@@ -674,15 +677,25 @@ func grantPattern(req approval.Request) (string, error) {
 	if req.Outside {
 		return "", errors.New("too broad to grant (the root or home directory); approve once with y")
 	}
-	if !req.SubjectIsPathList && approval.Compound(req.Subject) {
-		return "", errors.New("a chained or piped command can't be always-allowed; approve once with y")
-	}
 	// A path is matched whole, so "always" grants that file: the command
 	// pattern ("README.md *") would never match it.
 	if paths := strings.Fields(req.Subject); req.SubjectIsPathList && len(paths) == 1 {
 		return paths[0], nil
 	}
+	return derivedPattern(req)
+}
+
+func derivedPattern(req approval.Request) (string, error) {
 	pattern, ok := approval.DerivePattern(req.Subject)
+	if strings.HasPrefix(req.Subject, "{") {
+		if !ok {
+			return "", errors.New(`these arguments hold something a grant can't store (such as * \ & $ | .. or non-ASCII text); approve once with y`)
+		}
+		return pattern, nil
+	}
+	if !req.SubjectIsPathList && approval.Compound(req.Subject) {
+		return "", errors.New("a chained or piped command can't be always-allowed; approve once with y")
+	}
 	if !ok {
 		return "", errors.New("no safe pattern for this command; approve once with y")
 	}

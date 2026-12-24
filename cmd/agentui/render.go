@@ -460,6 +460,8 @@ func renderApprovalQueuePanel(items []approval.QueueItem, cursor int, expanded b
 		always := keys.AlwaysAllow
 		if strings.HasPrefix(pattern, "sha256:") {
 			pattern = "this exact code"
+		} else if strings.HasPrefix(pattern, "{") {
+			pattern = "exactly these arguments"
 		}
 		always.SetHelp("a", fmt.Sprintf("always for %dh, this project: %s", standingGrantHours, strutil.OneLine(pattern)))
 		bindings = append(bindings, always)
