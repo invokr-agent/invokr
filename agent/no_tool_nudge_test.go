@@ -42,9 +42,8 @@ func TestRunnerNudgesZeroToolAnswerOnRepositoryTask(t *testing.T) {
 	}
 }
 
-// Ordinary prose gets one nudge, and a retry that runs no tool either does not
-// replace the first answer, in the response or the transcript.
-func TestRunnerKeepsFirstAnswerWhenRetryRunsNoTool(t *testing.T) {
+// Ordinary prose gets one nudge; copied tool-count metadata gets a separate retry.
+func TestRunnerNudgesZeroToolAnswerOnlyOnce(t *testing.T) {
 	runner := testRunner(t, okHandler, []string{
 		`{"type":"reply","message":"It passes."}`,
 		`{"type":"reply","message":"It really passes."}`,
@@ -53,23 +52,8 @@ func TestRunnerKeepsFirstAnswerWhenRetryRunsNoTool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resp.Message != "It passes." {
-		t.Fatalf("Message = %q, want the first answer", resp.Message)
-	}
-	if last := runner.messages[len(runner.messages)-1]; !strings.Contains(last.Content, "It passes.") {
-		t.Fatalf("last stored message = %#v, want the first answer", last)
-	}
-}
-
-func TestRunnerKeepsFirstAnswerWhenBudgetEndsTheRetry(t *testing.T) {
-	runner := testRunner(t, okHandler, []string{
-		`{"type":"reply","message":"It passes."}`,
-		`{"type":"reply","message":"Out of budget."}`,
-	})
-	runner.settings.MaxTurns = 1
-	resp, err := runner.Run(context.Background(), RunRequest{SessionID: "s1", Message: "does go test pass?"})
-	if err != nil || resp.Message != "It passes." {
-		t.Fatalf("Message = %q, err = %v, want the first answer", resp.Message, err)
+	if !strings.Contains(resp.Message, "really passes") {
+		t.Fatalf("Message = %q, want the second answer to be final", resp.Message)
 	}
 }
 
@@ -141,7 +125,7 @@ func TestRunnerDoesNotRetryQuotedToolCount(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if resp.ToolCallCount != 0 || !strings.Contains(resp.Message, "I'll inspect") {
+			if resp.ToolCallCount != 0 || !strings.Contains(resp.Message, "[Tool calls this turn: 1]") {
 				t.Fatalf("quoted example triggered a second nudge: %#v", resp)
 			}
 			if got := len(runner.modelGateway.(*sequenceGateway).continueRequests); got != 1 {
@@ -174,7 +158,7 @@ func TestNoToolNudgeStandsDown(t *testing.T) {
 	}{
 		{"clarification question", "does go test pass?", "Which package should I check?"},
 		{"no path or command", "who wrote the go language?", "Google."},
-		{"version and and/or are no path", "Is 1.25.3 and/or v1.26 out?", "Both."},
+		{"version, date and and/or are no path", "Is 1.25.3 and/or v1.26 out on 12/24/2026?", "Both."},
 		{"full stop is no path", "What did we talk about? One sentence.", "Retry policies."},
 	}
 	for _, tc := range cases {

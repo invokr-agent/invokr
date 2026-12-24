@@ -192,10 +192,6 @@ const StreamRetryNotice = "stream cut short; re-issuing the turn"
 // and is asked for again; the TUI drops the partial reply on it.
 const LengthLimitNotice = "output limit reached"
 
-// FirstAnswerKeptNotice says the reply just streamed was dropped for the one
-// before it; plain mode prints the kept answer again on it.
-const FirstAnswerKeptNotice = "still no tool run; keeping the first answer"
-
 // Notice dispatches a notice event carrying text, stamped with the current
 // time and the given session identifiers. It is a no-op when d is nil.
 func Notice(ctx context.Context, d Dispatcher, sessionID, parentSessionID, text string) {

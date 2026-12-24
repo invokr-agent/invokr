@@ -60,7 +60,6 @@ func (r *Runner) injectSteered(ctx context.Context, req RunRequest, state *runSt
 		added[i] = inference.UserMessage(text)
 		events.Steered(ctx, r.events, req.SessionID, r.parentSessionID, text)
 	}
-	state.firstAnswer = "" // the next answer is to the user's new message
 	state.messages = slices.Insert(state.messages, at, added...)
 	r.steering.taken = append(r.steering.taken, taken...)
 }

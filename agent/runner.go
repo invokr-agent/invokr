@@ -146,8 +146,6 @@ type runState struct {
 	nudgeAppended bool
 	summaryNudged bool
 	noToolNudges  int
-	firstAnswer   string
-	firstMessages []inference.Message
 	parseStreak   int
 	workTerms     []string
 }
@@ -505,9 +503,6 @@ func (r *Runner) finishOrRetry(ctx context.Context, req RunRequest, result turnR
 	if !result.done || r.nudgeSummary(ctx, req, state, result) || r.nudgeNoTools(ctx, req, state, result) {
 		return turnpkg.AgentResponse{}, false
 	}
-	if r.keepFirstAnswer(ctx, req, state) {
-		result = turnResult{answer: state.firstAnswer}
-	}
 	return r.finishTurn(ctx, req, result, streamed, *state, started, turn), true
 }
 
@@ -577,9 +572,7 @@ func (r *Runner) nudgeNoTools(ctx context.Context, req RunRequest, state *runSta
 		strings.HasSuffix(answer, "?") || !needsInvestigation(req.Message) || !r.hasTools(req.SessionID) {
 		return false
 	}
-	if state.noToolNudges++; state.noToolNudges == 1 && !copiedToolCount.MatchString(answer) {
-		state.firstAnswer, state.firstMessages = answer, state.messages
-	}
+	state.noToolNudges++
 	r.logger.Warn("final answer ran no tools on a repository task; nudging to inspect first")
 	r.nudge(ctx, req, state, noToolNudge, "nudging to inspect the repository before answering")
 	return true
@@ -588,17 +581,6 @@ func (r *Runner) nudgeNoTools(ctx context.Context, req RunRequest, state *runSta
 // hasTools ignores the tools manager: alone it has nothing to enable or run.
 func (r *Runner) hasTools(sessionID string) bool {
 	return slices.ContainsFunc(availableSpecs(r.turnProcessor.tools, sessionID), func(spec core.ToolSpec) bool { return spec.Name != "tools" })
-}
-
-// keepFirstAnswer restores the answer the no-tool nudge questioned when the
-// retry ran no tool either: it knows no more than the first try did.
-func (r *Runner) keepFirstAnswer(ctx context.Context, req RunRequest, state *runState) bool {
-	if state.firstAnswer == "" || state.callCount > 0 {
-		return false
-	}
-	state.messages = state.firstMessages
-	events.Notice(ctx, r.events, req.SessionID, r.parentSessionID, events.FirstAnswerKeptNotice)
-	return true
 }
 
 // taskFreeMarkers are what the observed dead-end answers are made of: a
@@ -954,9 +936,6 @@ func stripToolCallMarkup(text string) string {
 // summary: a model that was looping or cut mid-output answers a "stop and
 // summarize" ask far more reliably with its reasoning budget out of the way.
 func (r *Runner) gracefulExhaustion(ctx context.Context, req RunRequest, state runState, started time.Time, reason string) (turnpkg.AgentResponse, error) {
-	if r.keepFirstAnswer(ctx, req, &state) {
-		return r.finishTurn(ctx, req, turnResult{answer: state.firstAnswer}, true, state, started, 0), nil
-	}
 	r.logger.Warn("agent budget exhausted; requesting best-effort answer", zap.String("reason", reason), zap.Int("max_turns", r.settings.MaxTurns))
 	events.Notice(ctx, r.events, req.SessionID, r.parentSessionID, reason+"; requesting best-effort answer")
 	wrapUp := exhaustionWrapUp
