@@ -301,7 +301,7 @@ func (p *executableTool) invokeDaemonTool(ctx context.Context, command string, e
 	env = core.WithEnvValue(env, "INVOKR_TOOL_STATE_DIR", stateDir)
 	key := daemonKey{pluginDir: p.dir, sessionID: modeID}
 	dp, err := getDaemon(key, p.config.MaxOutputBytes, func() (*exec.Cmd, func(), error) {
-		cmd, cleanup, err := p.buildCommand(context.WithoutCancel(ctx), command, env, append([]string{"--daemon"}, p.args...))
+		cmd, cleanup, err := p.buildCommand(context.WithoutCancel(ctx), command, env, append(slices.Clip(p.args), "--daemon"))
 		if err != nil {
 			return cmd, cleanup, err
 		}

@@ -150,12 +150,6 @@ func TestSessionNetworkFollowsTheToggle(t *testing.T) {
 		tool := loadPluginSpec(t, writePlugin(t, t.TempDir(), "ifaces", ifacesPlugin, map[string]any{
 			"daemon": daemon, "policy": map[string]any{"tiers": []string{"read"}, "approval": "ask_once"},
 		}), config.ToolboxConfig{Env: map[string]string{"INVOKR_TOOL_STATE_DIR": t.TempDir()}})
-		if daemon { // python3 itself refuses the --daemon flag placed before the script
-			tool.Runtime, tool.command = "", filepath.Join(tool.dir, "run.sh")
-			if err := os.WriteFile(tool.command, []byte("#!/bin/sh\ncd \"$(dirname \"$0\")\" && exec python3 main.py\n"), 0o700); err != nil {
-				t.Fatal(err)
-			}
-		}
 		policy := approval.NewPolicy(approval.Auto, false)
 		for _, allow := range []bool{false, true, false} {
 			policy.SetAutoNetwork(allow)
