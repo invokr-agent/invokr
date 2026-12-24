@@ -549,3 +549,12 @@ func TestEnsureFirstRunAsksWhenTheHomeHasNoConfig(t *testing.T) {
 		t.Fatalf("an empty home skipped the questionnaire: base URL %q", cfg.Provider.BaseURL)
 	}
 }
+
+func TestUnreachableHubIsOneLine(t *testing.T) {
+	t.Setenv("PATH", "") // no git: the hub cannot be fetched
+	var out strings.Builder
+	installHubSkills(t.TempDir(), &out)
+	if text := out.String(); strings.Count(text, "\n") != 1 || !strings.Contains(text, "/skills install") {
+		t.Fatalf("want one line naming the later command, got:\n%s", text)
+	}
+}

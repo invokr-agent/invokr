@@ -134,13 +134,20 @@ func finishQuestionnaire(out io.Writer, answers Answers, homeDisplay string) (Qu
 
 // installDefaultSkills installs the curated set from the default hub. Setup
 // must complete even offline, so every failure is a printed warning, not an
-// error.
-var installDefaultSkills = func(homeDir string, out io.Writer) {
+// error. Tests replace the variable.
+var installDefaultSkills = installHubSkills
+
+func installHubSkills(homeDir string, out io.Writer) {
 	ctx, cancel := context.WithTimeout(context.Background(), skillsInstallTimeout)
 	defer cancel()
 	svc := hub.NewService(config.AppConfig{Skills: config.SkillsConfig{
 		Dir: filepath.Join(homeDir, constants.DefaultSkillsDir), HubCacheDir: filepath.Join(homeDir, constants.DefaultHubsDir),
 	}})
+	// Asked once up front: offline, every skill would fail with the same git error.
+	if _, errs := svc.Skills(ctx, true); len(errs) > 0 {
+		_, _ = fmt.Fprintln(out, "Starter skills not installed (no network, or git is missing). Later: /skills install")
+		return
+	}
 	for _, name := range constants.DefaultSetupSkills {
 		if _, err := svc.Install(ctx, name, ""); err != nil {
 			_, _ = fmt.Fprintf(out, "warning: install skill %s: %v\n", name, err)
