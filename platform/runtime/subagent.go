@@ -74,7 +74,11 @@ func (r *subagentRunner) RunSubagent(ctx context.Context, req core.SubagentReque
 		return core.SubagentResult{Label: req.Label, StopReason: "error", Error: err.Error(), Usage: resp.Usage}, err
 	}
 	if len(resp.ToolFailures)+len(resp.ToolFlagged) > 0 {
-		events.RecordExecution(ctx, turn.ExecutionEvidence{Code: "child tool failure or flagged result"})
+		code := "child tool failure or flagged result"
+		if slices.ContainsFunc(resp.ToolFailures, func(f turn.ToolOutcome) bool { return f.Kind == turn.OutcomeKindDenied }) {
+			code = turn.CodeChildDenied
+		}
+		events.RecordExecution(ctx, turn.ExecutionEvidence{Code: code})
 	}
 	return core.SubagentResult{Label: req.Label, FinalText: turn.AppendHistoricalExecution(turn.AppendToolOutcomeGuard(resp.Message, resp.ToolFailures), resp.ExecutionEvidence), StopReason: strutil.FirstNonEmpty(resp.StopReason, "completed"), Usage: resp.Usage}, nil
 }

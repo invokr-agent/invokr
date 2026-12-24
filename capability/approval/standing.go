@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/invokr-agent/invokr/support/fsutil"
+	"github.com/invokr-agent/invokr/support/strutil"
 )
 
 // This file implements *standing grants*: a persistent, scoped, expiring
@@ -496,7 +497,11 @@ func DenyReason(req Request) string {
 	if req.Tool == "shell" && testCommand(req.Subject) {
 		hint += " (or --allow tests, for test runs only)"
 	}
-	return hint + ", or add a standing grant"
+	hint += ", or add a standing grant"
+	if subject, _, _ := strings.Cut(req.Subject, "\n"); subject != "" {
+		hint += " (" + strutil.TruncateUTF8(subject, 80) + ")"
+	}
+	return hint
 }
 
 // tierFlagName is the name --allow takes for a tier: its alias when it has

@@ -13,6 +13,7 @@ import (
 	"github.com/invokr-agent/invokr/clients"
 	"github.com/invokr-agent/invokr/config"
 	"github.com/invokr-agent/invokr/platform/events"
+	"github.com/invokr-agent/invokr/platform/turn"
 	"github.com/invokr-agent/invokr/support/testutil/providertest"
 	"github.com/invokr-agent/invokr/tools/core"
 
@@ -193,5 +194,20 @@ func TestSubagentPropagatesFlaggedEvidence(t *testing.T) {
 	ledger.Observe(events.EventToolCompleted, payload, true)
 	if !strings.Contains(res.FinalText, "flagged") || !strings.Contains(res.FinalText, "historical") || ledger.Snapshot()[0].Outcome != "flagged" {
 		t.Fatalf("lost child evidence: %s %+v", res.FinalText, ledger.Snapshot())
+	}
+}
+
+// The parent's record keeps a child's refusal, whatever another child reports after it.
+func TestSubagentRefusalReachesTheParent(t *testing.T) {
+	var ledger events.ExecutionLedger
+	payload := events.ToolPayload{ID: "delegate", Name: "delegate_task"}
+	ledger.Observe(events.EventToolStarted, payload, true)
+	ctx := ledger.Context(context.Background(), "delegate", 0)
+	for _, code := range []string{turn.CodeChildDenied, "child tool failure or flagged result"} {
+		events.RecordExecution(ctx, turn.ExecutionEvidence{Code: code})
+	}
+	ledger.Observe(events.EventToolCompleted, payload, true)
+	if got := ledger.Snapshot()[0]; got.Code != turn.CodeChildDenied || got.Outcome != "flagged" {
+		t.Fatalf("evidence = %+v", got)
 	}
 }

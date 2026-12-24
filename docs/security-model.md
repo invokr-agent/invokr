@@ -103,6 +103,8 @@ or exited through the TUI. Explicit standing denials still apply.
 ### In `exec`
 
 `exec` is non-interactive, so Manual **auto-denies every approval by default**.
+A run with a refused call exits non-zero, even if the agent answered or the call
+was made by a sub-agent.
 `--mode auto|plan` applies the same session policy as the TUI and denies requests
 that still need interactive approval. Auto publishing needs `--allow-publishing`.
 Mode flags cannot be combined with the following legacy allow flags.

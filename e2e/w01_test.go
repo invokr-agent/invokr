@@ -69,7 +69,7 @@ func TestW01_WebFetch(t *testing.T) {
 		home := newHome(t, provider.URL())
 		before := fixture.hits.Load()
 		result := runExec(t, home, provider.URL(), "fetch the page")
-		if result.Err != nil {
+		if result.ExitCode != 1 {
 			t.Fatalf("exec failed: %v %s", result.Err, result.Stderr)
 		}
 		if kinds := parseLedger(t, result.Stdout).failures(); len(kinds) != 1 || kinds[0].Tool != "web_fetch" || kinds[0].Kind != "denied" {

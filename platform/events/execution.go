@@ -72,7 +72,9 @@ func (l *ExecutionLedger) Context(ctx context.Context, id string, toolTurn int) 
 		r.Persistent = r.Persistent || facts.Persistent
 		if !facts.Persistent {
 			r.Command, r.Cwd, r.ExitCode, r.ReadOnly = facts.Command, facts.Cwd, facts.ExitCode, facts.ReadOnly
-			r.Code = cmp.Or(facts.Code, r.Code)
+			if r.Code != turn.CodeChildDenied { // another child must not hide it
+				r.Code = cmp.Or(facts.Code, r.Code)
+			}
 		}
 	})
 }

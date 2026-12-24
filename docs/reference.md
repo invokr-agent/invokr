@@ -54,7 +54,8 @@ An interactive run that spends its turn budget (`max_turns`, default 40) asks th
 default. Opt in
 with `--allow <tier>` (repeatable; `--allow read-only` covers the read-only
 tiers) or `--allow-all` (approves everything — unattended arbitrary tool
-execution). Neither combines with `--mode`. `jobs add` takes the same
+execution). Neither combines with `--mode`. A refused call is reported once,
+with the flag that allows it, and the run exits non-zero. `jobs add` takes the same
 `--allow <tier>`/`--allow-all` flags.
 
 In the TUI, batched approvals collect in one panel. Keys:

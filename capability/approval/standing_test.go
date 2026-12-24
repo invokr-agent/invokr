@@ -624,7 +624,7 @@ func TestAllowTests(t *testing.T) {
 		t.Error("tests must not approve a non-shell tool")
 	}
 	reason := DenyReason(Request{Tool: "shell", Tier: "execute_write_command", Subject: "go test ./..."})
-	if !strings.Contains(reason, "--allow tests") || strings.Contains(reason, "execute_") {
+	if !strings.Contains(reason, "--allow tests") || !strings.HasSuffix(reason, "(go test ./...)") || strings.Contains(reason, "execute_") {
 		t.Fatalf("DenyReason for a test run = %q", reason)
 	}
 }

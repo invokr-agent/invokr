@@ -78,6 +78,7 @@ type ToolOutcome struct {
 const (
 	OutcomeKindError      = "error"
 	OutcomeKindDenied     = "denied"
+	CodeChildDenied       = "child tool call denied" // evidence of a sub-agent, for its parent
 	OutcomeKindParseError = "parse-error"
 	OutcomeKindCanceled   = "canceled"
 )
