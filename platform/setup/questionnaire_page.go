@@ -23,39 +23,53 @@ import (
 	"github.com/rivt-ai/go-inference-router"
 )
 
-// runQuestionnairePage is the interactive questionnaire: every question on one
-// page, up/down to move between them, left/right to pick a model. The model
-// list follows the base URL as it is edited, and the line under it says why
-// it is empty when the server cannot be asked.
+// runQuestionnairePage is the interactive questionnaire: one step per screen
+// under a header line, up/down to move between them, left/right to pick a
+// model. The model list follows the base URL as it is edited, and the line
+// under it says why it is empty when the server cannot be asked.
 func runQuestionnairePage(in io.Reader, out io.Writer, answers Answers, homeDisplay string) (QuestionnaireResult, error) {
 	probe := &modelProbe{}
-	fields := []huh.Field{
+	steps := setupSteps("setup", huh.NewGroup(
 		huh.NewInput().Title("LLM provider base URL").
 			Description("An OpenAI-compatible endpoint, e.g. http://localhost:8080/v1.").Value(&answers.ProviderBaseURL),
 		huh.NewSelect[string]().Title("Default model").Inline(true).
 			OptionsFunc(func() []huh.Option[string] { return probe.options(answers.ProviderBaseURL, &answers.Model) }, &answers.ProviderBaseURL).
 			DescriptionFunc(func() string { return probe.status(answers.ProviderBaseURL) }, &answers.ProviderBaseURL).
 			Value(&answers.Model),
-		huh.NewInput().Title("Invokr home path").Description("Where config, memory, skills and the toolbox live.").Value(&homeDisplay),
-		huh.NewNote().Title("Persona (system prompt)").
-			Description(fmt.Sprintf("Seeded into <home>/%s; edit that file to change it. An existing one is kept.", constants.PersonaFilename)),
+	), huh.NewGroup(
+		huh.NewInput().Title("Invokr home path").
+			Description(fmt.Sprintf("Where config, memory, skills and the toolbox live, and %s, the system prompt you can edit.", constants.PersonaFilename)).
+			Value(&homeDisplay),
+	), huh.NewGroup(
 		huh.NewConfirm().Title("Install the starter skills?").
 			Description(fmt.Sprintf("%d skills from %s (%s, …).", len(constants.DefaultSetupSkills), constants.DefaultSkillsHub,
 				strings.Join(constants.DefaultSetupSkills[:min(3, len(constants.DefaultSetupSkills))], ", "))).
 			Value(&answers.InstallSkills),
+	), huh.NewGroup(
 		huh.NewConfirm().Title("Enable built-in memory recall?").Description("Zerfoo models download on first use.").Value(&answers.MemoryEnabled),
+	), huh.NewGroup(
 		huh.NewInput().Title("Syntax highlighting theme").
 			DescriptionFunc(func() string { return themeDescription(answers.SyntaxTheme) }, &answers.SyntaxTheme).
 			Suggestions(syntaxThemes()).Validate(validSyntaxTheme).Value(&answers.SyntaxTheme),
+	), huh.NewGroup(
 		huh.NewConfirm().Title("Let the agent read outside the workspace?").Description("It asks before each such read.").Value(&answers.OutsideReads),
+	), huh.NewGroup(
 		huh.NewConfirm().Title("Reset JSON profiles?").Description("Replace shipped JSON profiles in <home>/profiles.").Value(&answers.ResetToolTemplates),
-	}
-	form := newForm(in, out, false, huh.NewGroup(fields...)).WithKeyMap(pageKeyMap())
+	))
+	form := newForm(in, out, false, steps...).WithKeyMap(pageKeyMap())
 	if err := runForm(form, false); err != nil {
 		return QuestionnaireResult{}, err
 	}
 	answers.ProviderBaseURL = strings.TrimSpace(answers.ProviderBaseURL)
 	return finishQuestionnaire(out, answers, homeDisplay)
+}
+
+// setupSteps heads every group with its place in the sequence and the keys.
+func setupSteps(name string, groups ...*huh.Group) []*huh.Group {
+	for i, group := range groups {
+		group.Title(fmt.Sprintf("%s %d of %d · enter next · shift+tab back · ctrl+c quit", name, i+1, len(groups)))
+	}
+	return groups
 }
 
 // pageKeyMap lets up/down walk the page like tab/shift+tab. The model select
