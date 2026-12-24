@@ -48,17 +48,24 @@ type policy struct {
 
 // harmlessBuiltins run inside bash without reaching the allowlist: they touch
 // no file and start no program.
-var harmlessBuiltins = []string{"cd", "true", "false", "test", "[", "[[", "printf", "exit", "return", "break", "continue", ":", "local", "export", "unset", "shift", "read", "set", "wait", "type", "declare", "let", "readonly", "getopts", "times", "help"}
+var harmlessBuiltins = []string{"cd", "true", "false", "test", "[", "[[", "printf", "exit", "return", "break", "continue", ":", "unset", "shift", "read", "set", "wait", "type", "getopts", "times", "help"}
 
 // opaqueBuiltins hide the command they run from the walk, so the line is
-// refused rather than classified.
-var opaqueBuiltins = []string{"eval", "exec", "source", ".", "command", "builtin", "enable", "trap", "hash"}
+// refused rather than classified. The declaration builtins are here because
+// one that reaches a call was quoted or escaped (`\export PATH=x`): the parser
+// made no DeclClause of it, so the assignment gate never saw its names.
+var opaqueBuiltins = []string{"eval", "exec", "source", ".", "command", "builtin", "enable", "trap", "hash", "local", "export", "declare", "readonly", "typeset", "let"}
 
 // classifyLine parses command and walks it. baseDir is the directory the call
 // runs in, used to resolve a workspace script; wsp resolves script paths. With
 // allowAny set, a root that is not allowlisted is demoted to the write tier
 // instead of refused, so the approver (not the allowlist) decides.
 func classifyLine(command string, allowed map[string]struct{}, allowedList []string, wsp workspace.Policy, baseDir string, allowAny bool) (policy, error) {
+	// bash joins the lines first, so `$\<newline>(cmd)` runs cmd; the parser
+	// reads it as text.
+	if strings.Contains(command, "$\\\n") {
+		return policy{}, fmt.Errorf("command %q is not allowed: a line continuation splits a $ expansion; write it on one line", shellCommandLabel(command))
+	}
 	file, err := syntax.NewParser(syntax.KeepComments(false), syntax.Variant(syntax.LangBash)).
 		Parse(strings.NewReader(command), "")
 	if err != nil {
@@ -185,6 +192,10 @@ func (w *policyWalker) demoteNode(n syntax.Node) bool {
 		if x.Dollar {
 			w.demote(shellTierWrite, "uses a $'...' escape")
 		}
+	case *syntax.DblQuoted:
+		if x.Dollar {
+			w.demote(shellTierWrite, `uses a $"..." translation`)
+		}
 	case *syntax.CmdSubst:
 		w.demote(shellTierWrite, "runs a command substitution")
 	case *syntax.ProcSubst:
@@ -217,10 +228,6 @@ func (w *policyWalker) refuseNode(n syntax.Node) error {
 	return fmt.Errorf("command %q is not allowed: it uses a shell construct the policy does not understand (%T); rewrite it as plain commands", shellCommandLabel(w.line), n)
 }
 
-// expandingBrace matches a brace pair bash would actually expand: one holding
-// a comma list or a `..` range. A bare `{}` (find -exec cat {} +) is a literal.
-var expandingBrace = regexp.MustCompile(`\{[^{}]*(,|\.\.)[^{}]*\}`)
-
 // braceExpansion inspects the brace expansions in a line. It reports the first
 // word the policy cannot admit, and whether an admissible one was seen (the
 // line is then demoted, so the approver sees it).
@@ -237,7 +244,9 @@ var expandingBrace = regexp.MustCompile(`\{[^{}]*(,|\.\.)[^{}]*\}`)
 // The default parser reports `{/etc/,}passwd` as a single Lit, so without this
 // the word reads as a literal workspace-relative path. SplitBraces runs on a
 // copy of the word: syntax.Walk has no case for the BraceExp nodes it would
-// introduce. Heredoc bodies are skipped: bash never brace-expands them, and
+// introduce. It alone decides what expands: it follows bash, so a bare `{}`
+// (find -exec cat {} +) stays a literal while `{/etc/passwd,\{}` is a list.
+// Heredoc bodies are skipped: bash never brace-expands them, and
 // the model's `cat > f.py <<'EOF'` scripts are full of dict literals and
 // f-strings that would otherwise be refused as path expansions (round-6 bench,
 // 21 of 31 shell failures).
@@ -276,8 +285,8 @@ const maxBraceExpansions = 64
 // braces enumerate like any other.
 func (s *braceScan) word(word *syntax.Word) {
 	src := wordSource(word)
-	clone := syntax.Word{Parts: slices.Clone(word.Parts)}
-	if !syntax.SplitBraces(&clone) || !expandingBrace.MatchString(src) {
+	clone, splits := splitBraces(word)
+	if !splits {
 		return
 	}
 	if strings.Contains(src, "..") {
@@ -285,9 +294,9 @@ func (s *braceScan) word(word *syntax.Word) {
 		return
 	}
 	seen := 0
-	for expanded, err := range expand.BracesSeq(nil, &clone) {
+	for expanded, err := range expand.BracesSeq(nil, clone) {
 		seen++
-		if err != nil || seen > maxBraceExpansions || len(expanded.Parts) > 0 && !s.insideWorkspace(wordSource(expanded)) {
+		if err != nil || seen > maxBraceExpansions || len(expanded.Parts) > 0 && !s.insideWorkspace(expanded) {
 			s.refused = src
 			return
 		}
@@ -295,11 +304,22 @@ func (s *braceScan) word(word *syntax.Word) {
 	s.admitted = seen > 0
 }
 
+// splitBraces splits a copy of word, and reports whether bash expands it.
+func splitBraces(word *syntax.Word) (*syntax.Word, bool) {
+	clone := &syntax.Word{Parts: slices.Clone(word.Parts)}
+	return clone, syntax.SplitBraces(clone)
+}
+
 // insideWorkspace reports whether one enumerated path stays in the workspace:
-// a relative path does by construction, an absolute one only under the root.
-func (s *braceScan) insideWorkspace(path string) bool {
+// a relative path does unless ~ or .. leads out, an absolute one only under the
+// root.
+func (s *braceScan) insideWorkspace(word *syntax.Word) bool {
+	path, literal := literalWord(word)
+	if !literal {
+		path = wordSource(word)
+	}
 	if !filepath.IsAbs(path) {
-		return true
+		return !argEscapesWorkspace(path) // bash expands ~ after the braces
 	}
 	_, inside := fsutil.RelInside(s.wsp.Root, filepath.Clean(path))
 	return s.wsp.Root != "" && inside
@@ -341,7 +361,8 @@ func (w *policyWalker) call(c *syntax.CallExpr) error {
 }
 
 // wrapperRule describes a root that runs no program of its own. valueFlags are
-// the wrapper's flags that consume the next word (the attached spellings —
+// the wrapper's flags that consume the next word (not xargs -i or -l, whose
+// value is optional and only ever attached; the attached spellings —
 // -n2, -I{}, --max-args=2 — carry their value in the flag word and need no
 // entry); positional counts the non-flag words that belong to the wrapper
 // itself (timeout's duration); needsCommand refuses a wrapper left with
@@ -357,7 +378,7 @@ type wrapperRule struct {
 // writes, so tiering them read-only would launder `xargs rm` past the
 // allowlist. The wrapper's own flags are skipped, then the rest is classified
 // as if it had been called directly.
-var wrapperRules = map[string]wrapperRule{"timeout": {valueFlags: []string{"-k", "-s", "--signal", "--kill-after"}, positional: 1, needsCommand: true}, "xargs": {valueFlags: []string{"-a", "-d", "-E", "-I", "-i", "-L", "-l", "-n", "-P", "-s", "--arg-file", "--delimiter", "--eof", "--replace", "--max-lines", "--max-args", "--max-procs", "--max-chars"}}}
+var wrapperRules = map[string]wrapperRule{"timeout": {valueFlags: []string{"-k", "-s", "--signal", "--kill-after"}, positional: 1, needsCommand: true}, "xargs": {valueFlags: []string{"-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s", "--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-chars"}}}
 
 // wrapper handles the roots that run no program of their own: the line is
 // classified by the command they wrap, so an allowlisted wrapper cannot
@@ -383,23 +404,35 @@ func (w *policyWalker) wrapper(root string, c *syntax.CallExpr) (bool, error) {
 
 // skipWrapperFlags drops a wrapper's leading flags (and the next word after
 // any of valueFlags), then positional further non-flag words, and returns
-// what is left: the wrapped command. Every word it inspects must be literal,
-// or the wrapped command cannot be checked.
+// what is left: the wrapped command. Every word it skips must be one literal
+// word: an unquoted $x or a {5,rm} becomes several, and the command moves. A
+// flag's value may also be quoted.
 func (w *policyWalker) skipWrapperFlags(wrapper string, rest []*syntax.Word, valueFlags []string, positional int) ([]*syntax.Word, error) {
+	flagValue := false
 	for len(rest) > 0 {
 		word, ok := literalWord(rest[0])
-		if !ok {
+		if _, splits := splitBraces(rest[0]); splits || !ok && !(flagValue && quotedWord(rest[0])) {
 			return nil, fmt.Errorf("command %q is not allowed: %s's arguments are not literal, so the command it runs cannot be checked", shellCommandLabel(w.line), wrapper)
 		}
-		if !strings.HasPrefix(word, "-") {
+		if !flagValue && !strings.HasPrefix(word, "-") {
 			return rest[positional:], nil
 		}
 		rest = rest[1:]
-		if slices.Contains(valueFlags, word) && len(rest) > 0 {
-			rest = rest[1:]
-		}
+		flagValue = !flagValue && slices.Contains(valueFlags, word)
 	}
 	return rest, nil
+}
+
+// quotedWord reports whether a word stays one word whatever it expands to. An @
+// ("$@", "${a[@]}") or an indirect ${!r} splits even inside quotes.
+func quotedWord(word *syntax.Word) bool {
+	return !strings.ContainsAny(wordSource(word), "@!") && !slices.ContainsFunc(word.Parts, func(part syntax.WordPart) bool {
+		switch part.(type) {
+		case *syntax.SglQuoted, *syntax.DblQuoted:
+			return false
+		}
+		return true
+	})
 }
 
 // builtin handles a bash builtin: harmless ones pass without touching the
@@ -536,23 +569,27 @@ func argWords(words []*syntax.Word) ([]string, bool) {
 }
 
 // literalWord returns the word's text when it is made only of literals and
-// quotes — no expansion of any kind.
+// quotes — no expansion of any kind — as bash hands it to the program.
 func literalWord(word *syntax.Word) (string, bool) {
 	if word == nil {
 		return "", false
 	}
+	return literalParts(word.Parts, false)
+}
+
+func literalParts(parts []syntax.WordPart, quoted bool) (string, bool) {
 	var b strings.Builder
-	for _, part := range word.Parts {
+	for _, part := range parts {
 		switch p := part.(type) {
 		case *syntax.Lit:
-			b.WriteString(p.Value)
+			b.WriteString(unescape(p.Value, quoted))
 		case *syntax.SglQuoted:
 			if p.Dollar {
 				return "", false // $'...' still holds escapes; fail closed
 			}
 			b.WriteString(p.Value)
 		case *syntax.DblQuoted:
-			text, ok := literalWord(&syntax.Word{Parts: p.Parts})
+			text, ok := literalParts(p.Parts, true)
 			if !ok {
 				return "", false
 			}
@@ -562,6 +599,20 @@ func literalWord(word *syntax.Word) (string, bool) {
 		}
 	}
 	return b.String(), true
+}
+
+// unescape drops the backslashes bash drops from a literal, so `\/etc/passwd`
+// reads as the absolute path it names and `\-delete` as the flag. Inside
+// double quotes only $, `, " and \ are escapable.
+func unescape(lit string, quoted bool) string {
+	var b strings.Builder
+	for i := 0; i < len(lit); i++ {
+		if lit[i] == '\\' && i+1 < len(lit) && (!quoted || strings.IndexByte("$`\"\\", lit[i+1]) >= 0) {
+			i++
+		}
+		b.WriteByte(lit[i])
+	}
+	return b.String()
 }
 
 // fdTarget reports whether a dup target names a file descriptor rather than
@@ -673,22 +724,50 @@ func (w *policyWalker) assignsVariable(name string) error {
 // assigningBuiltins name a variable in their arguments rather than with `=`.
 // Every non-flag argument is treated as a name: over-broad on purpose, since a
 // flag value read as a name only ever refuses more.
-var assigningBuiltins = []string{"read", "getopts", "mapfile", "readarray"}
+// unset is one: without PATH, bash runs programs from the current directory.
+var assigningBuiltins = []string{"read", "getopts", "mapfile", "readarray", "unset", "wait"}
+
+// uncheckedName matches a variable name only bash can resolve: one held in
+// another variable, or a subscript, which bash evaluates and so can run code.
+var uncheckedName = regexp.MustCompile("[$`]|\\w\\[")
+
+const uncheckedReason = "names a variable the policy cannot check"
+
+func (w *policyWalker) checkName(name string) error {
+	if uncheckedName.MatchString(name) {
+		w.demote(shellTierWrite, uncheckedReason)
+	}
+	return w.assignsVariable(name)
+}
 
 // builtinAssigns gates the builtins that assign to a variable named in argv.
 func (w *policyWalker) builtinAssigns(root string, args []string) error {
 	if root == "printf" {
 		return w.printfAssigns(args)
 	}
+	if root == "test" || root == "[" {
+		w.testNames(args)
+		return nil
+	}
 	if !slices.Contains(assigningBuiltins, root) {
 		return nil
 	}
 	for _, arg := range args {
-		if err := w.assignsVariable(flagRemainder(arg)); err != nil {
+		if err := w.checkName(flagRemainder(arg)); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// testNames gates `test -v NAME`, which reads the name but evaluates its
+// subscript.
+func (w *policyWalker) testNames(args []string) {
+	for i, arg := range args {
+		if i > 0 && args[i-1] == "-v" && uncheckedName.MatchString(arg) {
+			w.demote(shellTierWrite, uncheckedReason)
+		}
+	}
 }
 
 // flagRemainder strips a flag word's leading dashes and option letters, so an
@@ -711,11 +790,33 @@ func (w *policyWalker) printfAssigns(args []string) error {
 		if name == "" && i+1 < len(args) {
 			name = args[i+1]
 		}
-		if err := w.assignsVariable(name); err != nil {
+		if err := w.checkName(name); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// quotedAssign matches a wholly quoted "NAME=...$x...": one word whose name is
+// literal. An @ is excluded because "$@" splits even inside quotes.
+var quotedAssign = regexp.MustCompile(`^"(\w+)\+?=[^"@]*"$`)
+
+// nameNotPlain matches a declared name bash expands: a brace list or a
+// subscript, which it evaluates.
+var nameNotPlain = regexp.MustCompile(`^[^=]*[{\[]`)
+
+// integerVariables are integers from the start, so bash evaluates any value
+// assigned to them as arithmetic.
+var integerVariables = []string{"RANDOM", "SRANDOM", "OPTIND", "HISTCMD", "BASHPID"}
+
+// quotedName returns the name an export of "NAME=...$x..." sets. The other
+// declaration builtins can evaluate the value, so for them it stays unknown.
+func quotedName(builtin string, word *syntax.Word) (string, bool) {
+	m := quotedAssign.FindStringSubmatch(wordSource(word))
+	if m == nil || builtin != "export" || slices.Contains(integerVariables, m[1]) {
+		return "", false
+	}
+	return m[1], true
 }
 
 // declClause checks `export`/`declare`/`readonly`/`local` clauses. The names
@@ -725,16 +826,36 @@ func (w *policyWalker) printfAssigns(args []string) error {
 func (w *policyWalker) declClause(d *syntax.DeclClause) error {
 	for _, a := range d.Args {
 		flag, isFlag := literalWord(a.Value)
-		if a.Name == nil && isFlag && namerefFlag(flag) {
+		if a.Name == nil && !isFlag {
+			flag, isFlag = quotedName(d.Variant.Value, a.Value)
+		}
+		if a.Name == nil && (!isFlag || nameNotPlain.MatchString(flag)) {
+			return fmt.Errorf("command %q is not allowed: %s %s does not name one literal variable, so what it sets cannot be checked", shellCommandLabel(w.line), d.Variant.Value, wordSource(a.Value))
+		}
+		if a.Name == nil && namerefFlag(flag) {
 			return fmt.Errorf("command %q is not allowed: %s %s declares a nameref, so a later plain assignment can set any variable", shellCommandLabel(w.line), d.Variant.Value, flag)
 		}
-		if a.Name != nil && isFlag {
+		if a.Name == nil {
+			w.evaluatingFlag(flag)
+			// A quoted "NAME=value" assigns like a bare one but parses without a Name.
+			flag, _, _ = strings.Cut(flag, "=")
+			flag = strings.TrimSuffix(flag, "+")
+		}
+		if isFlag {
 			if err := w.assignsVariable(flag); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+// evaluatingFlag demotes a clause whose -i, -a or -A makes bash evaluate the
+// value as arithmetic or an array list, which can run a command held in it.
+func (w *policyWalker) evaluatingFlag(flag string) {
+	if strings.HasPrefix(flag, "-") && strings.ContainsAny(flag, "iaA") {
+		w.demote(shellTierWrite, "declares a variable whose value bash evaluates")
+	}
 }
 
 // namerefFlag reports whether a declare-style flag word carries -n.

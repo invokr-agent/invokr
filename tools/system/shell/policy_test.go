@@ -136,7 +136,7 @@ func TestPolicyRefusesInvalidBashAndEmptyLines(t *testing.T) {
 // bench model reaches for printf and test constantly, and `find -exec cat {} +`
 // carries a literal `{}` that bash never brace-expands.
 func TestPolicyAcceptsBuiltinOnlyLinesAndBareBraces(t *testing.T) {
-	for _, line := range []string{"true", "printf 'hi\\n'", "test -f x", "cd sub", "find . -name '*.py' -exec cat {} +"} {
+	for _, line := range []string{"true", "printf 'hi\\n'", "test -f x", "cd sub", "find . -name '*.py' -exec cat {} +", `find . -exec cat {} \;`} {
 		if _, err := classify(t, line); err != nil {
 			t.Fatalf("%q: %v", line, err)
 		}
@@ -525,6 +525,30 @@ func TestPolicyNothingReachesReadonlyByAccident(t *testing.T) {
 		"cat {/etc/,}passwd",
 		"cat ~/.ssh/id_rsa",
 		"cat < ~/.ssh/id_rsa",
+		// A backslash bash drops must not hide a path, a flag or a command.
+		`cat \/etc/passwd`,
+		`cat .\./outside`,
+		`c\at \/etc/passwd`,
+		`wc -l < \/etc/passwd`,
+		`find . \-delete`,
+		`find . -ex\ec rm {} +`,
+		`git pu\sh`,
+		`cat \~x`,
+		// A quoted or escaped declaration builtin, or a quoted assignment to
+		// one, sets the variable without an Assign the walk can gate.
+		`\export PATH=/tmp/evil; ls`,
+		`ex\port PATH=/tmp/evil; ls`,
+		`"export" PATH=/tmp/evil; ls`,
+		`\declare -n r=PATH; r=/tmp/evil; ls`,
+		`\readonly PATH=/tmp/evil; ls`,
+		`\local PATH=/tmp/evil; ls`,
+		`export "PATH=/tmp/evil"; ls`,
+		`export 'PATH=x'; ls`,
+		`declare "PATH+=x"; ls`,
+		`export "$x"; ls`,
+		`grep -f/etc/passwd x`,
+		`grep -rf../p x`,
+		`cat $"x"`,
 		"coproc ls",
 	}
 	for _, line := range notReadonly {
@@ -538,6 +562,12 @@ func TestPolicyNothingReachesReadonlyByAccident(t *testing.T) {
 	}
 	readonly := []string{
 		"ls",
+		`find . -name \*.py`,
+		`grep foo\ bar f`,
+		`cat a\{b,c\}`,
+		`export "FOO=1"; ls`,
+		`grep -A3 x f`,
+		`head -n5 f`,
 		"ls 2>&1",
 		"ls >&2",
 		"ls >&-",
@@ -706,6 +736,7 @@ func TestBraceExpansionAllowedInArgumentPosition(t *testing.T) {
 		"touch pkg/{a,b}.go":   shellTierWrite,
 		"git {fetch,} origin":  shellTierNetwork,
 		"npm {install,} x":     shellTierNetwork,
+		"cat {} a{}b '{a,b}'":  shellTierReadonly,
 	} {
 		pol, err := classifyLine(line, allowSet(allowed...), allowed, wsp, wsp.Root, false)
 		if err != nil {
@@ -715,7 +746,9 @@ func TestBraceExpansionAllowedInArgumentPosition(t *testing.T) {
 			t.Fatalf("%q: tier = %q, want %q", line, pol.tier, want)
 		}
 	}
-	for _, line := range []string{"cat {/etc/,}passwd", "cat {../,}outside", "{mkdir,rmdir} a"} {
+	// An escaped, quoted or nested brace inside the list does not stop bash
+	// expanding it: `{/etc/passwd,\{}` is `/etc/passwd {`.
+	for _, line := range []string{"cat {/etc/,}passwd", "cat {../,}outside", "{mkdir,rmdir} a", `cat {/etc/passwd,\{}`, `cat {/etc/passwd,'{'}`, `cat {/etc/passwd,{}}`, `cat {\/etc/,}passwd`, `cat {"/etc/",}passwd`} {
 		if _, err := classifyLine(line, allowSet(allowed...), allowed, wsp, wsp.Root, false); err == nil {
 			t.Fatalf("%q: want a refusal", line)
 		}
@@ -764,5 +797,81 @@ func TestVariableCommandNameRejectionTeachesLiteralPath(t *testing.T) {
 	_, err := classify(t, "T=./bin/taskctl && $T list")
 	if err == nil || !strings.Contains(err.Error(), `"$T" is a variable`) || !strings.Contains(err.Error(), "literal path") || !strings.Contains(err.Error(), "not $BIN list") {
 		t.Fatalf("err = %v, want the literal-path re-teach", err)
+	}
+}
+
+// Spellings bash reads differently from their source text. want "" is a
+// refusal; the read-only rows are ordinary lines that must not prompt.
+func TestPolicyReadsWordsAsBashDoes(t *testing.T) {
+	allowed := append([]string{"cut", "timeout", "xargs"}, testAllowed...)
+	wsp := workspace.Policy{Root: t.TempDir()}
+	for _, c := range []struct {
+		line string
+		want shellTier
+	}{
+		{`cat .\.\/outside`, shellTierWrite},
+		{`cat < "."\./outside`, shellTierWrite},
+		{`cd \/etc && cat passwd`, shellTierWrite},
+		{`git fet\ch`, shellTierNetwork},
+		{`declare -x "LD_PRELOAD=x"; ls`, ""},
+		{`export FOO=1 'BASH_ENV'=x; ls`, ""},
+		{`wc -L../x`, shellTierWrite},
+		{`grep "a\/b" f`, shellTierReadonly},
+		{`grep "\.go$" f`, shellTierReadonly},
+		{`grep -E 'a{1,3}' f`, shellTierReadonly},
+		{`git show HEAD@{1}`, shellTierReadonly},
+		{`find . -name '*.{go,md}'`, shellTierReadonly},
+		{`export FOO="$x"; ls`, shellTierReadonly},
+		{"echo \"$\\\n(touch y)\"", ""},
+		{"cat <<EOF\n$\\\n(touch y)\nEOF", ""},
+		{`\let PATH=5; ls`, ""},
+		{`unset PATH; ls`, ""},
+		{`wait -p PATH; ls`, ""},
+		{`x=PATH; read $x < f; ls`, shellTierWrite},
+		{`x=PATH; printf -v "$x" .; ls`, shellTierWrite},
+		{`read 'x[$(touch y)]' < f`, shellTierWrite},
+		{`unset 'x[y]'`, shellTierWrite},
+		{`test -v z -o -v 'x[$(touch y)]'`, shellTierWrite},
+		{`declare 'x[$(touch y)]=1'; ls`, ""},
+		{`export {PATH,FOO}=x; ls`, ""},
+		{`export "PATH=$x"; ls`, ""},
+		{`export "FOO=$@"; ls`, ""},
+		{`export "FOO="$x; ls`, ""},
+		{`cat {~/x,y}`, ""},
+		{`cat {.\./,}outside`, ""},
+		{`timeout {5,rm} ls`, ""},
+		{`ls | xargs -n {1,rm} ls`, ""},
+		{`x="1 rm"; ls | xargs -n $x ls`, ""},
+		{`ls | xargs -i rm ls`, ""},
+		{`ls | xargs -l rm ls`, ""},
+		{`declare -i "F=$y"; ls`, ""},
+		{`typeset -a "F=($y)"; ls`, ""},
+		{`local -A "F=($y)"; ls`, ""},
+		{`readonly -a "F=($y)"; ls`, ""},
+		{`export "RANDOM=$y"; ls`, ""},
+		{`export -a "F=($y)"; ls`, shellTierWrite},
+		{`declare -i F=$y; ls`, shellTierWrite},
+		{`typeset -xi F; F=$y; ls`, shellTierWrite},
+		{`local -a F; ls`, shellTierWrite},
+		{`readonly -A F; ls`, shellTierWrite},
+		{`ls | xargs -n "$@" ls`, ""},
+		{`ls | xargs -n "${!r}" ls`, ""},
+		{`ls | xargs -d $'\n' cat`, shellTierWrite},
+		{`ls | xargs -n "$n" cat`, shellTierReadonly},
+		{`declare -x "FOO=1"; ls`, shellTierReadonly},
+		{`cut -d/ -f1 f`, shellTierReadonly},
+		{`export "FOO=a $x"; ls`, shellTierReadonly},
+		{`export "FOO={a,b}[0]"; ls`, shellTierReadonly},
+		{`unset FOO; read -r -p "ok [y/n] " a; printf '%s[%s]' "$a" b`, shellTierReadonly},
+		{`[ -v FOO ] && [ "$x" = 'b[0]' ]`, shellTierReadonly},
+		{`ls | xargs -n 1 -I '{}' cat a/{}`, shellTierReadonly},
+		{`timeout -k 1 5 ls`, shellTierReadonly},
+	} {
+		t.Run(c.line, func(t *testing.T) {
+			pol, err := classifyLine(c.line, allowSet(allowed...), allowed, wsp, wsp.Root, false)
+			if (err != nil) != (c.want == "") || pol.tier != c.want {
+				t.Fatalf("tier %q want %q (err %v, reasons %v)", pol.tier, c.want, err, pol.reasons)
+			}
+		})
 	}
 }

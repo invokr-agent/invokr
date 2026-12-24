@@ -157,6 +157,12 @@ func classifyFlagsOnly(args, readFlags []string, maxInputs int) shellTier {
 		if readFlags != nil && !slices.Contains(readFlags, flagName(arg)) {
 			return shellTierWrite
 		}
+		// A short flag can carry its value attached (`grep -f/etc/passwd`),
+		// where no rule sees a path: one with a separator fails closed.
+		// A lone trailing one is a delimiter (`cut -d/`) or names a directory.
+		if !strings.HasPrefix(arg, "--") && strings.Contains(strings.TrimSuffix(arg, "/"), "/") {
+			return shellTierWrite
+		}
 		// A `--flag=value` value never reaches the non-flag branch above, so
 		// check it here or `wc --files0-from=/etc/passwd` stays readonly.
 		if _, value, ok := strings.Cut(arg, "="); ok && argEscapesWorkspace(value) {
