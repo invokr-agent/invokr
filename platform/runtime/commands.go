@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -73,7 +74,7 @@ func (c *CommandService) renderSkills(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if len(specs) == 0 {
-		return "no skills available", nil
+		return "no skills; /skills install <name> adds one from a hub", nil
 	}
 	slices.SortFunc(specs, func(a, b skills.Spec) int { return cmp.Compare(a.Name, b.Name) })
 	lines := toolcore.MapSlice(specs, func(spec skills.Spec) string {
@@ -142,7 +143,7 @@ func (c *CommandService) installTool(ctx context.Context, args []string) (string
 func (c *CommandService) renderAgents() string {
 	names := c.agents.Names()
 	if len(names) == 0 {
-		return "no custom agents configured"
+		return "no custom agents; add one as " + filepath.Join(c.app.Agents.Dir, "<name>.md")
 	}
 	return strings.TrimSpace(strings.Join(toolcore.MapSlice(names, func(name string) string {
 		def, _ := c.agents.Get(name)
@@ -172,7 +173,7 @@ func listJobs(ctx context.Context, store *jobs.Store) (string, error) {
 		return "", err
 	}
 	if len(items) == 0 {
-		return "no scheduled jobs", nil
+		return "no scheduled jobs; ask for one in the chat, or see `invokr jobs add --help`", nil
 	}
 	return strings.TrimSpace(strings.Join(toolcore.MapSlice(items, func(job jobs.Job) string {
 		status := "never run"

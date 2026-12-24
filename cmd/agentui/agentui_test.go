@@ -701,7 +701,7 @@ func TestModel_OverlayIsModalAndFloatsOverChat(t *testing.T) {
 	view := ansi.Strip(got.View().Content)
 	// The frame around the popup is still the chat's — the popup replaced
 	// nothing, it is drawn on top.
-	if !strings.Contains(view, "unmistakable-user-line") || !strings.Contains(view, "ask anything") {
+	if !strings.Contains(view, "unmistakable-user-line") || !strings.Contains(view, "esc closes the window above") {
 		t.Fatalf("chat should still be visible behind the popup:\n%s", view)
 	}
 	if !strings.Contains(view, "esc close") {

@@ -20,3 +20,12 @@ func TestStatusNamesARunningToolAndASmallWindow(t *testing.T) {
 		t.Fatalf("status while a tool runs = %q", tail)
 	}
 }
+
+func TestInputSaysThatAWindowTakesTheKeys(t *testing.T) {
+	m := newModel(context.Background(), nil, nil, nil, nil, false, nil, nil)
+	m.width = 80
+	m.overlay.Open("usage", "text")
+	if input := ansi.Strip(m.inputArea()); !strings.Contains(input, "esc closes the window above") {
+		t.Fatalf("input under an open window = %q", input)
+	}
+}

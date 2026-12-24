@@ -910,9 +910,14 @@ func (m *model) inputArea() string {
 	// An open approval dialog dims the box and shows where the keys go instead
 	// of a draft: the prompt is not listening (see updatePendingQueueKey), so
 	// repainting the parked text would invite typing that goes nowhere.
-	if m.pendingApprovals() > 0 {
-		locked := inputBox(m.mainWidth()).BorderForeground(ui.Invokr.Palette.Muted)
-		return locked.Render(ui.Invokr.Muted.Render("answer the approval above"))
+	locked := ""
+	if m.overlay.IsOpen() { // it takes every key, see updateModalKey
+		locked = "esc closes the window above"
+	} else if m.pendingApprovals() > 0 {
+		locked = "answer the approval above"
+	}
+	if locked != "" {
+		return inputBox(m.mainWidth()).BorderForeground(ui.Invokr.Palette.Muted).Render(ui.Invokr.Muted.Render(locked))
 	}
 	// The queue rides above the box: it is input that already got a verdict
 	// (queued, not typed), so it belongs with the input it precedes. chatVisible
