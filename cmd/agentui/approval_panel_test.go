@@ -271,3 +271,14 @@ func TestApprovalDetailsNameTheCommandOnce(t *testing.T) {
 		t.Fatalf("details repeat the command or lose the reason:\n%s", got)
 	}
 }
+
+func TestShellApprovalShowsItsReason(t *testing.T) {
+	req := approval.Request{Tool: "shell", Subject: "touch a", Summary: "Create a\nReason: none", Reason: "touch is a write command"}
+	if got := strings.Join(approvalWhyLines(drawableRequest(req), req.Subject, 12, 100), "\n"); !strings.Contains(got, "Reason: "+req.Reason) || strings.Count(got, "\n") != 1 {
+		t.Fatalf("want the summary on one line and the reason below it, got:\n%s", got)
+	}
+	req.Reason = strings.Repeat("reason ", 100)
+	if lines := approvalWhyLines(drawableRequest(req), req.Subject, 4, 40); len(lines) != 4 || !strings.Contains(lines[3], "… (v for full)") {
+		t.Fatalf("a long reason must be cut with a mark, got:\n%s", strings.Join(lines, "\n"))
+	}
+}

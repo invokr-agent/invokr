@@ -529,13 +529,22 @@ const patchTool = "apply_patch"
 
 func approvalWhyLines(req approval.Request, subject string, rows, width int) []string {
 	why := approvalWhy(req)
-	if why == "" || why == "Run "+subject { // the subject again with a verb in front
+	if why == "Run "+subject { // the subject again with a verb in front
+		why = ""
+	}
+	if reason := strings.TrimSpace(req.Reason); req.Tool == constants.ShellToolName && reason != "" && reason != why {
+		why = strings.TrimSpace(why + "\nReason: " + reason)
+	}
+	if why == "" {
 		return nil
 	}
 	if req.Tool == patchTool {
 		return patchFileLines(strings.Split(why, "\n"), min(rows, approvalSubjectLines), max(1, width-4))
 	}
 	lines := wrapLines(why, max(1, width-4))
+	if limit := max(2, min(rows, approvalDetailHeight)); req.Tool == constants.ShellToolName && len(lines) > limit {
+		lines = append(lines[:limit-1:limit-1], "… (v for full)")
+	}
 	for i, line := range lines {
 		lines[i] = "    " + ui.Invokr.Muted.Render(line)
 	}
