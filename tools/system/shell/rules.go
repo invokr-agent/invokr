@@ -159,7 +159,8 @@ func classifyFlagsOnly(args, readFlags []string, maxInputs int) shellTier {
 		}
 		// A short flag can carry its value attached (`grep -f/etc/passwd`),
 		// where no rule sees a path: one with a separator fails closed.
-		if !strings.HasPrefix(arg, "--") && strings.Contains(arg, "/") {
+		// A lone trailing one is a delimiter (`cut -d/`) or names a directory.
+		if !strings.HasPrefix(arg, "--") && strings.Contains(strings.TrimSuffix(arg, "/"), "/") {
 			return shellTierWrite
 		}
 		// A `--flag=value` value never reaches the non-flag branch above, so
