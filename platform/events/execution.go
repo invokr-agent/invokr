@@ -3,6 +3,8 @@ package events
 import (
 	"cmp"
 	"context"
+	"encoding/json"
+	"maps"
 	"slices"
 	"sync"
 
@@ -33,7 +35,7 @@ func (l *ExecutionLedger) Observe(kind EventType, tool ToolPayload, writes bool)
 	l.clock++
 	r := l.pending(tool.ID, tool.Turn)
 	if kind == EventToolStarted || r == nil {
-		r = &turn.ExecutionEvidence{CallID: tool.ID, Turn: tool.Turn, Tool: tool.Name, Started: l.clock, Outcome: "running", ReadOnly: !writes}
+		r = &turn.ExecutionEvidence{CallID: tool.ID, Turn: tool.Turn, Tool: tool.Name, Started: l.clock, Outcome: "running", ReadOnly: !writes, Arguments: shortArguments(tool.Arguments)}
 		l.records = append(l.records, r)
 	}
 	if kind == EventToolStarted {
@@ -44,6 +46,22 @@ func (l *ExecutionLedger) Observe(kind EventType, tool ToolPayload, writes bool)
 	if kind == EventToolCompleted && r.Code != "" {
 		r.Outcome = "flagged"
 	}
+}
+
+// maxKeptArgument leaves out file contents and patches, and keeps paths and queries.
+const maxKeptArgument = 200
+
+func shortArguments(raw string) string {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal([]byte(raw), &fields) != nil {
+		return ""
+	}
+	maps.DeleteFunc(fields, func(_ string, value json.RawMessage) bool { return len(value) > maxKeptArgument })
+	if len(fields) == 0 {
+		return ""
+	}
+	kept, _ := json.Marshal(fields)
+	return string(kept)
 }
 
 type executionObserverKey struct{}

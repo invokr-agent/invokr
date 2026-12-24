@@ -90,6 +90,7 @@ func Run(ctx context.Context, p Params) error {
 		uiModel.appendSavedTranscript(item)
 	}
 	if slices.ContainsFunc(p.Transcript, func(item turn.TranscriptMessage) bool { return item.Role == "user" }) {
+		uiModel.resumed = true
 		// A session's mode is not saved, so a resume says which one it runs in.
 		uiModel.chatLog.Append(message{role: "tool", text: "resumed in " + string(uiModel.policy.Mode()) + " mode (the earlier mode is not saved; shift+tab changes it)"})
 	}

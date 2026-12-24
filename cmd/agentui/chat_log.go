@@ -125,9 +125,9 @@ func (c *chatLog) appendTranscript(item turn.TranscriptMessage) {
 }
 
 // savedToolBlock is a settled tool block rebuilt from a call's saved evidence.
-// Only a shell command is kept on disk, so other tools show their name alone.
+// Results are not kept on disk, so there is nothing to unfold.
 func savedToolBlock(call turn.ExecutionEvidence) message {
-	msg := message{role: "tool", toolID: call.CallID, toolName: call.Tool, toolStatus: toolDone, toolCode: call.Code, restored: true}
+	msg := message{role: "tool", toolID: call.CallID, toolName: call.Tool, toolStatus: toolDone, toolCode: call.Code, toolArgs: call.Arguments, restored: true}
 	if call.Command != "" {
 		args, _ := json.Marshal(map[string]string{"command": call.Command})
 		msg.toolArgs = string(args)

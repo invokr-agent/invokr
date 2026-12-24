@@ -96,6 +96,7 @@ type model struct {
 	quitArmed       time.Time
 	usage           turn.TokenUsage
 	hasUsage        bool
+	resumed         bool // an earlier conversation is loaded; its size is unknown until a reply
 	notify          notifier
 	lastPending     int
 	// focusMode is the transcript-focus (fold) mode; focusMsg is the message
@@ -1139,6 +1140,9 @@ func (m *model) contextStatus(width int) string {
 	m.adoptSessionWindow()
 	if !m.hasUsage {
 		return ""
+	}
+	if m.resumed && m.usage.LatestPromptTokens == 0 {
+		return ui.Invokr.Muted.Render("ctx ? / " + formatTokensCompact(m.usage.ContextWindowTokens))
 	}
 	return renderContextStatus(m.usage, width, compactionThreshold(m.session, m.usage.ContextWindowTokens))
 }
