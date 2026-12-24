@@ -57,10 +57,10 @@ tiers) or `--allow-all` (approves everything — unattended arbitrary tool
 execution). Neither combines with `--mode`. `jobs add` takes the same
 `--allow <tier>`/`--allow-all` flags.
 
-In the TUI, batched approvals collect in a queue rendered as
-`approval queue (N pending)`. Keys: `a` approve / `d` deny the selected item,
-`A` approve-all, `D` (or `esc`) deny-all, `v` expand details, `↑/↓` move the
-cursor. Shift+Tab cycles Manual → Auto → Plan; `/mode manual|auto|plan`
+In the TUI, batched approvals collect in one panel. Keys:
+`y` yes, `a` always, `n` no, `v` details, `Y` yes all, `N`/`esc` no all.
+`a` stores a standing grant for 24 hours, so it also covers later calls.
+`↑/↓` move between requests. Shift+Tab cycles Manual → Auto → Plan; `/mode manual|auto|plan`
 selects one directly (`/approvals` is an alias). Auto approves workspace edits
 and confined execution. Plan permits inspection and verification with read-only
 sources. `/publishing ask|allow` controls recognized publishing in Auto.
