@@ -458,7 +458,7 @@ func renderApprovalQueuePanel(items []approval.QueueItem, cursor int, expanded b
 	bindings := []key.Binding{keys.ApproveItem}
 	if pattern, err := grantPattern(items[min(cursor, len(items)-1)].Pending.Request); err == nil {
 		always := keys.AlwaysAllow
-		always.SetHelp("a", fmt.Sprintf("always for %dh, this project: %s", standingGrantHours, patternLabel(pattern)))
+		always.SetHelp("a", fmt.Sprintf("always for %dh, this project: %s", standingGrantHours, patternLabel(items[min(cursor, len(items)-1)].Pending.Tool, pattern)))
 		bindings = append(bindings, always)
 	}
 	bindings = append(bindings, keys.DenyItem, keys.ExpandItem)
@@ -477,14 +477,18 @@ func renderApprovalQueuePanel(items []approval.QueueItem, cursor int, expanded b
 }
 
 // patternLabel is the short form of a grant pattern.
-func patternLabel(pattern string) string {
+func patternLabel(tool, pattern string) string {
 	switch {
-	case strings.HasPrefix(pattern, "sha256:"):
+	case isCodeHash(tool, pattern):
 		return "this exact code"
 	case strings.HasPrefix(pattern, "{"):
 		return "exactly these arguments"
 	}
 	return strutil.OneLine(pattern)
+}
+
+func isCodeHash(tool, subject string) bool {
+	return tool == constants.CodeInterpreterToolName && strings.HasPrefix(subject, "sha256:")
 }
 
 // renderApprovalHeader is "APPROVAL", plus "2 of 3" and a pip per queued item
@@ -515,7 +519,7 @@ func renderQueueItemLine(item approval.QueueItem, selected, expanded bool, detai
 	// a content hash is for grants to match, and the summary shows the code;
 	// a patch's summary lists the same paths with what happens to each.
 	for _, line := range elideSubject(subject, max(1, width-4), min(rows, approvalSubjectLines)) {
-		if req.Diff != nil || strings.HasPrefix(subject, "sha256:") || req.Tool == patchTool {
+		if req.Diff != nil || isCodeHash(req.Tool, subject) || req.Tool == patchTool {
 			break
 		}
 		lines = append(lines, "    "+ui.Invokr.Text.Bold(true).Render(line))

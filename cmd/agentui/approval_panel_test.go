@@ -32,6 +32,16 @@ func TestPatchApprovalShowsADeletionInRed(t *testing.T) {
 	}
 }
 
+func TestApprovalPanelShowsTheHashLabelForCodeOnly(t *testing.T) {
+	const subject = "sha256:abcd one two"
+	for tool, shown := range map[string]bool{"shell": true, "code_interpreter": false} {
+		panel := ansi.Strip(panelFor(false, 100, approval.Request{Tool: tool, Subject: subject, Summary: "summary"}))
+		if strings.Contains(panel, subject) != shown || strings.Contains(panel, "this exact code") == shown {
+			t.Errorf("%s:\n%s", tool, panel)
+		}
+	}
+}
+
 func TestApprovalPanelFitsASmallWindow(t *testing.T) {
 	many := strings.TrimSpace(strings.Repeat("create f.txt\n", 99)) + "\ndelete b.txt"
 	for name, req := range map[string]approval.Request{
