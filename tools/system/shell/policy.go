@@ -405,12 +405,13 @@ func (w *policyWalker) wrapper(root string, c *syntax.CallExpr) (bool, error) {
 // skipWrapperFlags drops a wrapper's leading flags (and the next word after
 // any of valueFlags), then positional further non-flag words, and returns
 // what is left: the wrapped command. Every word it skips must be one literal
-// word: an unquoted $x or a {5,rm} becomes several, and the command moves.
+// word: an unquoted $x or a {5,rm} becomes several, and the command moves. A
+// flag's value may also be quoted.
 func (w *policyWalker) skipWrapperFlags(wrapper string, rest []*syntax.Word, valueFlags []string, positional int) ([]*syntax.Word, error) {
 	flagValue := false
 	for len(rest) > 0 {
 		word, ok := literalWord(rest[0])
-		if _, splits := splitBraces(rest[0]); !ok || splits {
+		if _, splits := splitBraces(rest[0]); splits || !ok && !(flagValue && quotedWord(rest[0])) {
 			return nil, fmt.Errorf("command %q is not allowed: %s's arguments are not literal, so the command it runs cannot be checked", shellCommandLabel(w.line), wrapper)
 		}
 		if !flagValue && !strings.HasPrefix(word, "-") {
@@ -420,6 +421,18 @@ func (w *policyWalker) skipWrapperFlags(wrapper string, rest []*syntax.Word, val
 		flagValue = !flagValue && slices.Contains(valueFlags, word)
 	}
 	return rest, nil
+}
+
+// quotedWord reports whether a word stays one word whatever it expands to. An @
+// ("$@", "${a[@]}") or an indirect ${!r} splits even inside quotes.
+func quotedWord(word *syntax.Word) bool {
+	return !strings.ContainsAny(wordSource(word), "@!") && !slices.ContainsFunc(word.Parts, func(part syntax.WordPart) bool {
+		switch part.(type) {
+		case *syntax.SglQuoted, *syntax.DblQuoted:
+			return false
+		}
+		return true
+	})
 }
 
 // builtin handles a bash builtin: harmless ones pass without touching the
@@ -792,9 +805,15 @@ var quotedAssign = regexp.MustCompile(`^"(\w+)\+?=[^"@]*"$`)
 // subscript, which it evaluates.
 var nameNotPlain = regexp.MustCompile(`^[^=]*[{\[]`)
 
-func quotedName(word *syntax.Word) (string, bool) {
+// integerVariables are integers from the start, so bash evaluates any value
+// assigned to them as arithmetic.
+var integerVariables = []string{"RANDOM", "SRANDOM", "OPTIND", "HISTCMD", "BASHPID"}
+
+// quotedName returns the name an export of "NAME=...$x..." sets. The other
+// declaration builtins can evaluate the value, so for them it stays unknown.
+func quotedName(builtin string, word *syntax.Word) (string, bool) {
 	m := quotedAssign.FindStringSubmatch(wordSource(word))
-	if m == nil {
+	if m == nil || builtin != "export" || slices.Contains(integerVariables, m[1]) {
 		return "", false
 	}
 	return m[1], true
@@ -808,7 +827,7 @@ func (w *policyWalker) declClause(d *syntax.DeclClause) error {
 	for _, a := range d.Args {
 		flag, isFlag := literalWord(a.Value)
 		if a.Name == nil && !isFlag {
-			flag, isFlag = quotedName(a.Value)
+			flag, isFlag = quotedName(d.Variant.Value, a.Value)
 		}
 		if a.Name == nil && (!isFlag || nameNotPlain.MatchString(flag)) {
 			return fmt.Errorf("command %q is not allowed: %s %s does not name one literal variable, so what it sets cannot be checked", shellCommandLabel(w.line), d.Variant.Value, wordSource(a.Value))
@@ -817,6 +836,7 @@ func (w *policyWalker) declClause(d *syntax.DeclClause) error {
 			return fmt.Errorf("command %q is not allowed: %s %s declares a nameref, so a later plain assignment can set any variable", shellCommandLabel(w.line), d.Variant.Value, flag)
 		}
 		if a.Name == nil {
+			w.evaluatingFlag(flag)
 			// A quoted "NAME=value" assigns like a bare one but parses without a Name.
 			flag, _, _ = strings.Cut(flag, "=")
 			flag = strings.TrimSuffix(flag, "+")
@@ -828,6 +848,14 @@ func (w *policyWalker) declClause(d *syntax.DeclClause) error {
 		}
 	}
 	return nil
+}
+
+// evaluatingFlag demotes a clause whose -i, -a or -A makes bash evaluate the
+// value as arithmetic or an array list, which can run a command held in it.
+func (w *policyWalker) evaluatingFlag(flag string) {
+	if strings.HasPrefix(flag, "-") && strings.ContainsAny(flag, "iaA") {
+		w.demote(shellTierWrite, "declares a variable whose value bash evaluates")
+	}
 }
 
 // namerefFlag reports whether a declare-style flag word carries -n.
