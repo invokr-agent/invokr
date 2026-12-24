@@ -354,7 +354,7 @@ func (c *chatLog) executionHistory(start uint64, failures []turn.ToolOutcome, ev
 	return ansi.Truncate(historyHeader, width, "…") + "\n" + strings.Join(rows, "\n")
 }
 
-const historyHeader = "Execution history — not final task status; does not establish full task verification"
+const historyHeader = "Execution history — what ran in this turn; it does not prove that the task is done"
 
 // recordedGlyph marks and colours a row the way the transcript blocks do:
 // anything that did not complete reads as a failure.

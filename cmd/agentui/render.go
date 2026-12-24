@@ -714,6 +714,9 @@ func approvalDetailLines(req approval.Request, width int) []string {
 	if lines := approvalDiffLines(req, width); lines != nil {
 		return lines
 	}
+	if req.Summary == "Run "+req.Subject { // the details open with the command
+		req.Summary = ""
+	}
 	// Tool and tier are already on the headline.
 	fields := [][2]string{{"Summary", req.Summary}, {"Reason", req.Reason}}
 	contentWidth := max(1, width-4)
