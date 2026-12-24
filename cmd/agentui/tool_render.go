@@ -213,7 +213,7 @@ func (t todoRenderer) Summary(m message, width int) string {
 		return line
 	}
 	rows := toolcore.MapSlice(items, func(item todoArgItem) string {
-		return "    " + todoGlyph(item.Status) + " " + ui.Invokr.Muted.Render(ansi.Truncate(item.Task, max(1, width-8), "…"))
+		return "    " + todoGlyph(item.Status) + " " + ui.Invokr.Muted.Render(ansi.Truncate(strutil.VisibleControls(item.Task), max(1, width-8), "…"))
 	})
 	return line + "\n" + strings.Join(rows, "\n")
 }
@@ -321,7 +321,7 @@ func stripFence(text string) (string, string) {
 // cappedLines indents and styles each line of text, truncating to the pane
 // width and capping the count (0 = uncapped) with a fold indicator.
 func cappedLines(text string, width, maxLines int, style func(string) string) []string {
-	lines := strings.Split(text, "\n")
+	lines := strings.Split(strutil.VisibleControls(ansi.Strip(text)), "\n") // colours a tool printed are dropped
 	truncated := 0
 	if maxLines > 0 && len(lines) > maxLines {
 		truncated, lines = len(lines)-maxLines, lines[:maxLines]

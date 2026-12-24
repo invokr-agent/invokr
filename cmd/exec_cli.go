@@ -13,6 +13,7 @@ import (
 	"github.com/invokr-agent/invokr/platform/events"
 	"github.com/invokr-agent/invokr/platform/runtime"
 	"github.com/invokr-agent/invokr/platform/turn"
+	"github.com/invokr-agent/invokr/support/strutil"
 	"io"
 	"os"
 	"strings"
@@ -268,15 +269,16 @@ func handleExecEvent(out io.Writer, errOut io.Writer, event events.Event, jsonOu
 	// land in one terminal.
 	r := newRenderer(errOut)
 	if event.Tool != nil {
+		name := strutil.VisibleControls(event.Tool.Name)
 		switch event.Type {
 		case events.EventToolStarted:
-			_, _ = fmt.Fprintf(errOut, "%s %s\n", r.muted("tool started:"), event.Tool.Name)
+			_, _ = fmt.Fprintf(errOut, "%s %s\n", r.muted("tool started:"), name)
 		case events.EventToolCompleted:
-			_, _ = fmt.Fprintf(errOut, "%s %s\n", r.success("tool completed:"), event.Tool.Name)
+			_, _ = fmt.Fprintf(errOut, "%s %s\n", r.success("tool completed:"), name)
 		case events.EventToolFailed:
-			_, _ = fmt.Fprintf(errOut, "%s %s: %s\n", r.danger("tool failed:"), event.Tool.Name, event.Tool.Error)
+			_, _ = fmt.Fprintf(errOut, "%s %s: %s\n", r.danger("tool failed:"), name, strutil.VisibleControls(event.Tool.Error))
 		case events.EventToolProgress:
-			_, _ = fmt.Fprintf(errOut, "%s %s: %s\n", r.muted("tool progress:"), event.Tool.Name, event.Tool.Progress)
+			_, _ = fmt.Fprintf(errOut, "%s %s: %s\n", r.muted("tool progress:"), name, strutil.VisibleControls(event.Tool.Progress))
 		}
 	}
 	if event.Type == events.EventNotice && event.Notice != nil {

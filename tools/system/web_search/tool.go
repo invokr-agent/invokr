@@ -148,7 +148,7 @@ func approvalpkgRequest(args toolArgs) approval.Request {
 		Tool: constants.WebSearchToolName, Tier: constants.WebSearchPolicyTier,
 		Reason:  "query matched sensitive web search policy",
 		Summary: "Search web for sensitive query",
-		Details: fmt.Sprintf("Query: %s\nProviders: %s\nDomains: %s\nRecency days: %d\nMax results: %d\nRaw arguments: %s", args.Query, strings.Join(args.Providers, ", "), strings.Join(args.Domains, ", "), args.RecencyDays, args.MaxResults, string(data)),
+		Details: fmt.Sprintf("Query: %s\nProviders: %s\nDomains: %s\nRecency days: %d\nMax results: %d\nRaw arguments: %s", strutil.OneLine(args.Query), strutil.OneLine(strings.Join(args.Providers, ", ")), strutil.OneLine(strings.Join(args.Domains, ", ")), args.RecencyDays, args.MaxResults, string(data)),
 	}
 }
 

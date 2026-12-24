@@ -523,7 +523,7 @@ func shellApprovalRequest(cfg config.ShellConfig, plan preparedShellCommand) (*a
 	// "Run <line>" only repeats the subject, so it is the fallback.
 	summary := strings.TrimSpace(plan.args.Intent)
 	summary = cmp.Or(summary, "Run "+plan.line)
-	return &approval.Request{Tool: constants.ShellToolName, Tier: string(plan.tier), Summary: summary, Subject: plan.line, Reason: fmt.Sprintf("shell classified this as %s: %s", plan.tier, trigger), Details: fmt.Sprintf("Command: %s\nWorking directory: %s\nTier: %s\nTrigger: %s\nTimeout: %d ms\nMax output: %d bytes", plan.line, plan.cwd, plan.tier, trigger, plan.timeoutMS, plan.maxOutputBytes) + scriptDetails(plan.scripts, plan.written, plan.cwd)}, nil
+	return &approval.Request{Tool: constants.ShellToolName, Tier: string(plan.tier), Summary: summary, Subject: plan.line, Reason: fmt.Sprintf("shell classified this as %s: %s", plan.tier, trigger), Details: fmt.Sprintf("Command: %s\nWorking directory: %s\nTier: %s\nTrigger: %s\nTimeout: %d ms\nMax output: %d bytes", plan.line, strutil.OneLine(plan.cwd), plan.tier, trigger, plan.timeoutMS, plan.maxOutputBytes) + scriptDetails(plan.scripts, plan.written, plan.cwd)}, nil
 }
 
 // scriptDetails shows the approver what a script on the line runs: its

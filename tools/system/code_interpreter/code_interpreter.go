@@ -271,7 +271,7 @@ func outputSummary(outputs []resolvedOutput) string {
 	if len(outputs) == 0 {
 		return "nothing (artifacts stay in the session directory)"
 	}
-	return strings.Join(core.MapSlice(outputs, func(o resolvedOutput) string { return o.Requested }), ", ")
+	return strutil.OneLine(strings.Join(core.MapSlice(outputs, func(o resolvedOutput) string { return o.Requested }), ", "))
 }
 
 // confinement describes, for the approval card, where the chosen backend can

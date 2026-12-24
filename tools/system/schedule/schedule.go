@@ -14,6 +14,7 @@ import (
 	"github.com/invokr-agent/invokr/capability/approval"
 	"github.com/invokr-agent/invokr/capability/jobs"
 	"github.com/invokr-agent/invokr/constants"
+	"github.com/invokr-agent/invokr/support/strutil"
 	"github.com/invokr-agent/invokr/tools/core"
 )
 
@@ -58,7 +59,7 @@ func RegisterScheduleTool(c core.NativeRegistrar, deps core.CallerDeps) {
 				Tool: "schedule", Tier: "write", Reason: "scheduling changes install/modify/remove crontab entries",
 				Summary: fmt.Sprintf("%s scheduled job %q", args.Action, args.Name),
 				Details: fmt.Sprintf("action: %s\nname: %s\nschedule: %s\nprompt: %s\nnew jobs: deny-only; modify: deny-only jobs only",
-					args.Action, args.Name, args.Schedule, args.Prompt),
+					strutil.OneLine(args.Action), strutil.OneLine(args.Name), strutil.OneLine(args.Schedule), strutil.OneLine(args.Prompt)),
 			})
 		},
 		Approver: deps.Approver,

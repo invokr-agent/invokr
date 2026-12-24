@@ -19,6 +19,7 @@ import (
 	"github.com/invokr-agent/invokr/platform/events"
 	"github.com/invokr-agent/invokr/platform/turn"
 	"github.com/invokr-agent/invokr/platform/version"
+	"github.com/invokr-agent/invokr/support/strutil"
 	"github.com/invokr-agent/invokr/surface/ui"
 
 	"charm.land/bubbles/v2/help"
@@ -278,7 +279,7 @@ const maxToolDetailLines = 3
 // the tool line, indented and marked with a red rule.
 func renderToolDetail(detail string, width int) string {
 	const indent = "   "
-	body := wrapText(strings.Join(strings.Fields(detail), " "), max(1, width-len(indent)-2))
+	body := wrapText(strutil.VisibleControls(strings.Join(strings.Fields(detail), " ")), max(1, width-len(indent)-2))
 	lines := strings.Split(body, "\n")
 	if len(lines) > maxToolDetailLines {
 		lines = lines[:maxToolDetailLines]
@@ -492,7 +493,7 @@ func renderApprovalHeader(total, cursor int) string {
 // renderQueueItemLine is the selected request — headline, the command in bold,
 // why it asks in dim, or the details when expanded — or a dim neighbour row.
 func renderQueueItemLine(item approval.QueueItem, selected, expanded bool, detailOffset, width int) string {
-	req := item.Pending.Request
+	req := drawableRequest(item.Pending.Request)
 	if !selected {
 		return renderQueueNeighbour(req, width)
 	}
@@ -518,6 +519,34 @@ func renderQueueItemLine(item approval.QueueItem, selected, expanded bool, detai
 		lines = append(lines, approvalDetailPage(req, detailOffset, width)...)
 	}
 	return strings.Join(lines, "\n")
+}
+
+// drawableRequest is a copy of req for the screen: the model writes most of its
+// text, and a control character in it could draw over the panel. The request
+// that runs is untouched. A diff is made drawable in renderPatchSection. Only a
+// shell command keeps its lines; any other field is one line, also where the
+// details repeat it.
+func drawableRequest(req approval.Request) approval.Request {
+	req.Tool, req.Tier = strutil.OneLine(req.Tool), strutil.OneLine(req.Tier)
+	for _, field := range []*string{&req.Subject, &req.Summary, &req.Reason, &req.Details} {
+		*field = strutil.VisibleControls(*field)
+	}
+	repeated := append(slices.Clone(req.Paths), req.Reason)
+	if req.Tool != constants.ShellToolName {
+		repeated = append(repeated, req.Subject)
+		req.Subject = strutil.OneLine(req.Subject)
+	}
+	for _, value := range repeated {
+		if strings.TrimSpace(value) != "" {
+			req.Details = strings.ReplaceAll(req.Details, strutil.VisibleControls(value), strutil.OneLine(value))
+		}
+	}
+	for _, field := range []*string{&req.Summary, &req.Reason} {
+		if *field != "Run "+req.Subject { // which repeats the command, and is left out
+			*field = strutil.OneLine(strings.TrimSpace(*field))
+		}
+	}
+	return req
 }
 
 // approvalDetailPage is the expanded view's current page of details, with a
@@ -625,6 +654,7 @@ func approvalWhy(req approval.Request) string {
 const approvalDetailHeight = 12
 
 func approvalDetailLines(req approval.Request, width int) []string {
+	req = drawableRequest(req)
 	if lines := approvalDiffLines(req, width); lines != nil {
 		return lines
 	}
