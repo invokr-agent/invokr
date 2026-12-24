@@ -269,7 +269,7 @@ func TestNarrowRenderingWrapsAndShowsToolEllipsis(t *testing.T) {
 		"intro":    renderIntro(width, 40),
 		"response": renderResponseWithUsage(strings.Repeat("word ", 30), turn.TokenUsage{}, width),
 		"help":     wrapText(renderCommandHelp(width), width),
-		"approval": renderApprovalQueuePanel([]approval.QueueItem{{Pending: approval.Pending{Request: request}}}, 0, true, 0, defaultKeyMap(false), help.New(), width),
+		"approval": renderApprovalQueuePanel([]approval.QueueItem{{Pending: approval.Pending{Request: request}}}, 0, true, 0, approvalDetailHeight, defaultKeyMap(false), help.New(), width),
 	}
 	for name, view := range renders {
 		t.Run(name, func(t *testing.T) {
@@ -300,13 +300,13 @@ func TestApprovalRenderingPreservesSummaryAndExpandedFields(t *testing.T) {
 	}
 	item := approval.QueueItem{Pending: approval.Pending{Request: request}}
 
-	collapsed := ansi.Strip(renderApprovalQueuePanel([]approval.QueueItem{item}, 0, false, 0, defaultKeyMap(false), help.New(), 40))
+	collapsed := ansi.Strip(renderApprovalQueuePanel([]approval.QueueItem{item}, 0, false, 0, approvalDetailHeight, defaultKeyMap(false), help.New(), 40))
 	if got := strings.Count(collapsed, "unabridgedtoken"); got != 15 {
 		t.Fatalf("collapsed summary token count = %d, want 15: %q", got, collapsed)
 	}
 
-	expanded := ansi.Strip(renderApprovalQueuePanel([]approval.QueueItem{item}, 0, true, 0, defaultKeyMap(false), help.New(), 40))
-	expanded += ansi.Strip(renderApprovalQueuePanel([]approval.QueueItem{item}, 0, true, 100, defaultKeyMap(false), help.New(), 40))
+	expanded := ansi.Strip(renderApprovalQueuePanel([]approval.QueueItem{item}, 0, true, 0, approvalDetailHeight, defaultKeyMap(false), help.New(), 40))
+	expanded += ansi.Strip(renderApprovalQueuePanel([]approval.QueueItem{item}, 0, true, 100, approvalDetailHeight, defaultKeyMap(false), help.New(), 40))
 	for _, want := range []string{
 		"shell-tool", "write-tier", "Summary: unabridgedtoken",
 		"Reason: specific reason", "Details:", "complete command details",
@@ -327,7 +327,7 @@ func TestApprovalPanelRendersFieldGridAndDimNeighbours(t *testing.T) {
 	panel := renderApprovalQueuePanel([]approval.QueueItem{
 		{Pending: approval.Pending{Request: selected}},
 		{Pending: approval.Pending{Request: queued}},
-	}, 0, false, 0, defaultKeyMap(false), help.New(), width)
+	}, 0, false, 0, approvalDetailHeight, defaultKeyMap(false), help.New(), width)
 	plain := ansi.Strip(panel)
 
 	for _, want := range []string{"Run a shell command", "git clean -fd"} {
@@ -2104,7 +2104,7 @@ func TestElideSubjectBreaksAtPipelineBoundariesAndElides(t *testing.T) {
 func TestApprovalPanelDropsARedundantWhy(t *testing.T) {
 	panel := func(summary string) string {
 		item := approval.QueueItem{Pending: approval.Pending{Request: approval.Request{Tool: "shell", Summary: summary, Subject: "git status"}}}
-		return ansi.Strip(renderApprovalQueuePanel([]approval.QueueItem{item}, 0, false, 0, defaultKeyMap(false), help.New(), 60))
+		return ansi.Strip(renderApprovalQueuePanel([]approval.QueueItem{item}, 0, false, 0, approvalDetailHeight, defaultKeyMap(false), help.New(), 60))
 	}
 	if got := panel("Run git status"); strings.Contains(got, "Run git status") {
 		t.Fatalf("panel repeats the subject as its why:\n%s", got)

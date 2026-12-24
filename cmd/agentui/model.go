@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -587,9 +588,9 @@ func (m *model) updateApprovalDetailKey(msg tea.KeyPressMsg) bool {
 	total := len(approvalDetailLines(items[m.approvals.cursor].Pending.Request, m.mainWidth()-6)) // inside the panel box
 	switch {
 	case key.Matches(msg, m.keys.PageUp):
-		m.approvals.Scroll(-approvalDetailHeight, total)
+		m.approvals.Scroll(-m.approvals.rows, total)
 	case key.Matches(msg, m.keys.PageDn):
-		m.approvals.Scroll(approvalDetailHeight, total)
+		m.approvals.Scroll(m.approvals.rows, total)
 	case key.Matches(msg, m.keys.Home):
 		m.approvals.detailOffset = 0
 	case key.Matches(msg, m.keys.End):
@@ -1132,6 +1133,29 @@ func (m *model) contextStatus(width int) string {
 	return renderContextStatus(m.usage, width, compactionThreshold(m.session, m.usage.ContextWindowTokens))
 }
 
+// approvalPanelView keeps the headline and the keys of the panel in the window:
+// the diff, details and lists give way first, then the blank rows.
+func (m *model) approvalPanelView(items []approval.QueueItem) string {
+	p, room := &m.approvals, m.chatVisibleLines()-3 // the rows chatTail puts below the panel
+	p.rows = approvalDetailHeight
+	draw := func() (string, int) {
+		panel := renderApprovalQueuePanel(items, p.cursor, p.expanded, p.detailOffset, p.rows, m.keys, m.help, m.mainWidth())
+		return panel, lipgloss.Height(panel) - room
+	}
+	panel, over := draw()
+	for over > 0 && p.rows > 2 {
+		p.rows = max(2, p.rows-over)
+		panel, over = draw()
+	}
+	return strings.Join(slices.DeleteFunc(strings.Split(panel, "\n"), func(row string) bool {
+		if over <= 0 || strings.Trim(ansi.Strip(row), "│ ") != "" {
+			return false
+		}
+		over--
+		return true
+	}), "\n")
+}
+
 func (m *model) chatTail() string {
 	var b strings.Builder
 
@@ -1146,7 +1170,7 @@ func (m *model) chatTail() string {
 	}
 	if m.approvalQueue != nil {
 		if items := m.approvalQueue.Snapshot(); len(items) > 0 {
-			b.WriteString(renderApprovalQueuePanel(items, m.approvals.cursor, m.approvals.expanded, m.approvals.detailOffset, m.keys, m.help, m.mainWidth()) + "\n")
+			b.WriteString(m.approvalPanelView(items) + "\n")
 			if m.input.Value() != "" {
 				b.WriteString("  " + ui.Invokr.Muted.Render("input has text: decision keys are off until it is sent or cleared (ctrl+u)") + "\n")
 			}

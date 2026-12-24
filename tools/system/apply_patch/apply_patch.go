@@ -400,8 +400,8 @@ func patchApprovalRequest(changes []plannedFileChange, workspace workspace.Polic
 	}
 	return approval.Request{
 		Tool: "apply_patch", Reason: strings.Join(reasons, ", "), Tier: "write_workspace",
-		Summary: fmt.Sprintf("Apply patch touching %d file(s)", len(changes)),
-		Details: fmt.Sprintf("Dry run: %v\nHunks: %d\nChanged files:\n%s\n\nPatch:\n%s", dryRun, hunkCount, describePatchChanges(changes), patchText),
+		Summary: describePatchChanges(changes),
+		Details: fmt.Sprintf("Dry run: %v\nHunks: %d\n\nPatch:\n%s", dryRun, hunkCount, patchText),
 		Subject: patchSubject(changes),
 		// The subject is a path list: a standing grant must match every
 		// touched path, not the joined string as one blob.
@@ -419,7 +419,7 @@ func patchSubject(changes []plannedFileChange) string {
 
 func describePatchChanges(changes []plannedFileChange) string {
 	return strings.Join(core.MapSlice(changes, func(c plannedFileChange) string {
-		return fmt.Sprintf("- %s %s", c.action, c.displayPath)
+		return c.action + " " + strutil.OneLine(c.displayPath) // one line per file, also through a symlink
 	}), "\n")
 }
 

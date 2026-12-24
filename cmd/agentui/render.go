@@ -442,12 +442,12 @@ func trimErr(s string) string {
 	return s
 }
 
-func renderApprovalQueuePanel(items []approval.QueueItem, cursor int, expanded bool, detailOffset int, keys keyMap, hints help.Model, width int) string {
+func renderApprovalQueuePanel(items []approval.QueueItem, cursor int, expanded bool, detailOffset, rows int, keys keyMap, hints help.Model, width int) string {
 	inner := max(1, width-6) // margin + border + padding, as inputBox
 	var b strings.Builder
 	b.WriteString(renderApprovalHeader(len(items), cursor) + "\n")
 	for i, item := range items {
-		b.WriteString(renderQueueItemLine(item, i == cursor, expanded && i == cursor, detailOffset, inner) + "\n")
+		b.WriteString(renderQueueItemLine(item, i == cursor, expanded && i == cursor, detailOffset, rows, inner) + "\n")
 		if i == cursor && i < len(items)-1 {
 			b.WriteString("\n")
 		}
@@ -492,7 +492,7 @@ func renderApprovalHeader(total, cursor int) string {
 
 // renderQueueItemLine is the selected request — headline, the command in bold,
 // why it asks in dim, or the details when expanded — or a dim neighbour row.
-func renderQueueItemLine(item approval.QueueItem, selected, expanded bool, detailOffset, width int) string {
+func renderQueueItemLine(item approval.QueueItem, selected, expanded bool, detailOffset, rows, width int) string {
 	req := drawableRequest(item.Pending.Request)
 	if !selected {
 		return renderQueueNeighbour(req, width)
@@ -500,25 +500,74 @@ func renderQueueItemLine(item approval.QueueItem, selected, expanded bool, detai
 	lines := []string{"", renderApprovalHeadline(req), ""}
 	subject := strings.TrimSpace(req.Subject)
 	// A diff's own header names the file, so the subject would only repeat it;
-	// a content hash is for grants to match, and the summary shows the code.
-	for _, line := range elideSubject(subject, max(1, width-4), approvalSubjectLines) {
-		if req.Diff != nil || strings.HasPrefix(subject, "sha256:") {
+	// a content hash is for grants to match, and the summary shows the code;
+	// a patch's summary lists the same paths with what happens to each.
+	for _, line := range elideSubject(subject, max(1, width-4), min(rows, approvalSubjectLines)) {
+		if req.Diff != nil || strings.HasPrefix(subject, "sha256:") || req.Tool == patchTool {
 			break
 		}
 		lines = append(lines, "    "+ui.Invokr.Text.Bold(true).Render(line))
 	}
 	if diff := approvalDiffLines(req, width); diff != nil && !expanded {
-		lines = append(lines, cappedDiffPreview(diff, width)...)
-	} else if why := approvalWhy(req); why != "" && why != "Run "+subject && !expanded {
-		// "Run <subject>" is the subject again with a verb in front.
-		for _, line := range wrapLines(why, max(1, width-4)) {
-			lines = append(lines, "    "+ui.Invokr.Muted.Render(line))
-		}
+		lines = append(lines, cappedDiffPreview(diff, rows, width)...)
+	} else if !expanded {
+		lines = append(lines, approvalWhyLines(req, subject, rows, width)...)
 	}
 	if expanded {
-		lines = append(lines, approvalDetailPage(req, detailOffset, width)...)
+		lines = append(lines, approvalDetailPage(req, detailOffset, rows, width)...)
 	}
 	return strings.Join(lines, "\n")
+}
+
+const patchTool = "apply_patch"
+
+func approvalWhyLines(req approval.Request, subject string, rows, width int) []string {
+	why := approvalWhy(req)
+	if why == "" || why == "Run "+subject { // the subject again with a verb in front
+		return nil
+	}
+	if req.Tool == patchTool {
+		return patchFileLines(strings.Split(why, "\n"), min(rows, approvalSubjectLines), max(1, width-4))
+	}
+	lines := wrapLines(why, max(1, width-4))
+	for i, line := range lines {
+		lines[i] = "    " + ui.Invokr.Muted.Render(line)
+	}
+	return lines
+}
+
+// patchFileLines lists what a patch does to each file, deletions in red, in at
+// most maxRows rows. The last row counts the files left out.
+func patchFileLines(files []string, maxRows, width int) []string {
+	var lines []string
+	for i, file := range files {
+		style := ui.Invokr.Muted
+		if strings.HasPrefix(file, "delete ") {
+			style = ui.Invokr.Danger
+		}
+		rows := wrapLines(file, width)
+		if room := maxRows - len(lines); len(rows) > room || len(rows) == room && i < len(files)-1 {
+			return append(lines, "    "+hiddenFiles(files[i:], width))
+		}
+		for _, row := range rows {
+			lines = append(lines, "    "+style.Render(row))
+		}
+	}
+	return lines
+}
+
+func hiddenFiles(files []string, width int) string {
+	deleted := 0
+	for _, file := range files {
+		if strings.HasPrefix(file, "delete ") {
+			deleted++
+		}
+	}
+	style, more := ui.Invokr.Muted, fmt.Sprintf("%d more file(s) (v for all)", len(files))
+	if deleted > 0 {
+		style, more = ui.Invokr.Danger, fmt.Sprintf("deletes %d of %s", deleted, more)
+	}
+	return style.Render(ansi.Truncate("… "+more, width, "…"))
 }
 
 // drawableRequest is a copy of req for the screen: the model writes most of its
@@ -542,7 +591,8 @@ func drawableRequest(req approval.Request) approval.Request {
 		}
 	}
 	for _, field := range []*string{&req.Summary, &req.Reason} {
-		if *field != "Run "+req.Subject { // which repeats the command, and is left out
+		// "Run <command>" is left out as a repeat, and a patch lists its files here.
+		if *field != "Run "+req.Subject && req.Tool != patchTool {
 			*field = strutil.OneLine(strings.TrimSpace(*field))
 		}
 	}
@@ -551,10 +601,10 @@ func drawableRequest(req approval.Request) approval.Request {
 
 // approvalDetailPage is the expanded view's current page of details, with a
 // position line when there is more than one page.
-func approvalDetailPage(req approval.Request, offset, width int) []string {
+func approvalDetailPage(req approval.Request, offset, rows, width int) []string {
 	details := approvalDetailLines(req, width)
-	start := min(max(0, offset), max(0, len(details)-approvalDetailHeight))
-	end := min(len(details), start+approvalDetailHeight)
+	start := min(max(0, offset), max(0, len(details)-rows))
+	end := min(len(details), start+rows)
 	indent := "    "
 	if req.Diff != nil { // the diff rows carry their own indent
 		indent = ""
@@ -563,18 +613,18 @@ func approvalDetailPage(req approval.Request, offset, width int) []string {
 	for _, line := range details[start:end] {
 		lines = append(lines, indent+renderApprovalDetailLine(line))
 	}
-	if len(details) > approvalDetailHeight {
+	if len(details) > rows {
 		lines = append(lines, "    "+ui.Invokr.Muted.Render(fmt.Sprintf("details %d-%d/%d", start+1, end, len(details))))
 	}
 	return lines
 }
 
-func cappedDiffPreview(diff []string, width int) []string {
-	if len(diff) <= approvalDetailHeight {
+func cappedDiffPreview(diff []string, rows, width int) []string {
+	if len(diff) <= rows {
 		return diff
 	}
-	more := "… " + moreLines(len(diff)-approvalDetailHeight) + " (v to page)"
-	return append(slices.Clip(diff[:approvalDetailHeight]), "    "+ui.Invokr.Muted.Render(ansi.Truncate(more, max(1, width-4), "…")))
+	more := "… " + moreLines(len(diff)-rows) + " (v to page)"
+	return append(slices.Clip(diff[:rows]), "    "+ui.Invokr.Muted.Render(ansi.Truncate(more, max(1, width-4), "…")))
 }
 
 // renderApprovalHeadline is the design's selected-request line: the tool in
@@ -651,6 +701,8 @@ func approvalWhy(req approval.Request) string {
 	return cmp.Or(strings.TrimSpace(req.Summary), strings.TrimSpace(req.Reason))
 }
 
+// approvalDetailHeight is how many rows of details or diff the panel shows at
+// most; a small window gets fewer, see approvalPanelView.
 const approvalDetailHeight = 12
 
 func approvalDetailLines(req approval.Request, width int) []string {

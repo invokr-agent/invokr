@@ -30,7 +30,7 @@ func TestModelTextCannotDriveTheTerminal(t *testing.T) {
 	}
 	for name, req := range requests {
 		items := []approval.QueueItem{{Pending: approval.Pending{Request: req}}}
-		panel := renderApprovalQueuePanel(items, 0, name == "details", 0, defaultKeyMap(false), help.New(), 100)
+		panel := renderApprovalQueuePanel(items, 0, name == "details", 0, approvalDetailHeight, defaultKeyMap(false), help.New(), 100)
 		assertInert(name, panel)
 		if req.Subject != items[0].Pending.Subject {
 			t.Fatal("rendering changed the request")

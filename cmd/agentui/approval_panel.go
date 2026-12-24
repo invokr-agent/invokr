@@ -7,6 +7,7 @@ type approvalPanel struct {
 	cursor       int // index of selected item (0-based); clamped to [0, len-1]
 	expanded     bool
 	detailOffset int
+	rows         int // of details that fit, set when the panel is drawn
 }
 
 func (p *approvalPanel) Up() {
@@ -28,12 +29,12 @@ func (p *approvalPanel) Toggle() { p.expanded, p.detailOffset = !p.expanded, 0 }
 func (p *approvalPanel) Collapse() { p.expanded, p.detailOffset = false, 0 }
 
 func (p *approvalPanel) Scroll(delta, total int) {
-	maxOffset := max(0, total-approvalDetailHeight)
+	maxOffset := max(0, total-p.rows)
 	p.detailOffset = min(max(0, p.detailOffset+delta), maxOffset)
 }
 
 func (p *approvalPanel) ScrollToBottom(total int) {
-	p.detailOffset = max(0, total-approvalDetailHeight)
+	p.detailOffset = max(0, total-p.rows)
 }
 
 // Clamp keeps the cursor within [0, n-1], resetting to 0 when the queue is
