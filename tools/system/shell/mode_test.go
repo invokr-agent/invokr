@@ -245,3 +245,15 @@ func TestGHCallsAreRedirected(t *testing.T) {
 		}
 	}
 }
+
+func TestPlanNamesItselfWhenAWriteIsBlocked(t *testing.T) {
+	if !sandbox.Available() {
+		t.Skip("namespace sandbox unavailable")
+	}
+	root := t.TempDir()
+	p := preparedShellCommand{mode: approval.Plan, workspaceRoot: root, cwd: root, roots: []string{root}, commands: []string{"touch"}, command: "touch", line: "touch denied", isolateEnv: true, timeoutMS: 10000, maxOutputBytes: 1000}
+	out, err := runPreparedShellCommand(nil, context.Background(), p)
+	if err == nil || !strings.Contains(err.Error(), planModeHint) || !strings.Contains(out, planModeHint) {
+		t.Fatalf("the refusal does not name Plan mode: output %q, error %v", out, err)
+	}
+}

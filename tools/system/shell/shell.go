@@ -305,6 +305,9 @@ func runPreparedShellCommand(dispatcher events.Dispatcher, ctx context.Context, 
 		if result.TimedOut {
 			code = "timeout"
 		}
+		if result.Hint == planModeHint {
+			return out, &core.ToolError{Code: code, Payload: out, Err: errors.New(planModeHint)}
+		}
 		return out, &core.ToolError{Code: code, Payload: out, Err: fmt.Errorf("%s exited %d", plan.command, result.ExitCode)}
 	}
 	return out, nil
@@ -316,6 +319,10 @@ func runPreparedShellCommand(dispatcher events.Dispatcher, ctx context.Context, 
 // bash output does not (#577).
 func (r ShellResult) text() string {
 	var b strings.Builder
+	if r.Hint == planModeHint { // before the raw error, which reads like a broken disk
+		b.WriteString("[hint] " + r.Hint + "\n")
+		r.Hint = ""
+	}
 	b.WriteString(r.Stdout)
 	if r.Stderr != "" && r.Stderr != r.Stdout {
 		b.WriteString("\n[stderr]\n" + r.Stderr)
@@ -367,8 +374,15 @@ func runLine(dispatcher events.Dispatcher, ctx context.Context, plan preparedShe
 	if res.TimedOut {
 		hint = timeoutHint(plan.timeoutMS)
 	}
+	if plan.mode == approval.Plan && res.ExitCode != 0 && strings.Contains(res.Stderr+res.Stdout, "Read-only file system") {
+		hint = planModeHint
+	}
 	return ShellResult{Command: plan.line, Stdout: noOutputMarker(strings.TrimSpace(res.Stdout), strings.TrimSpace(res.Stderr)), Stderr: strings.TrimSpace(res.Stderr), ExitCode: res.ExitCode, TimedOut: res.TimedOut, Truncated: res.Truncated, Hint: hint, Cwd: displayCwd(plan.workspaceRoot, plan.cwd), Sandboxed: spec.Build != nil}, nil
 }
+
+// planModeHint names the mode behind a read-only sandbox, which otherwise
+// reads like a broken disk to the user and to the model.
+const planModeHint = "blocked by Plan mode: files are read-only until the user changes the mode (shift+tab)"
 
 // timeoutHint must not nudge a blind retry with a longer timeout: a runaway
 // launcher re-run at 70 s instead of 30 s exhausted the host (2026-09-28).

@@ -314,7 +314,7 @@ func (s *callState) decide(req Request, ask bool) (Decision, bool) {
 		return d, true
 	}
 	if s.mode == Plan && blockedInPlan(req) {
-		return Decision{Reason: "Plan permits only reads and confined verification with read-only sources"}, true
+		return Decision{Reason: "not run: Plan mode permits only reads and confined verification with read-only sources (the user changes the mode with shift+tab)"}, true
 	}
 	if s.pinned {
 		return s.pinnedDecision(req, ask)
