@@ -424,7 +424,7 @@ func TestC12_NoFailureDerivedMemoryAfterDenial(t *testing.T) {
 	home := newHome(t, provider.URL())
 
 	result := runExec(t, home, provider.URL(), "check tmux then memory")
-	if result.Err != nil {
+	if result.ExitCode != 1 { // tmux was refused
 		t.Fatalf("exec failed: %v %s", result.Err, result.Stderr)
 	}
 	got := parseLedger(t, result.Stdout)

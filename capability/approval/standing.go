@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/invokr-agent/invokr/support/fsutil"
+	"github.com/invokr-agent/invokr/support/strutil"
 )
 
 // This file implements *standing grants*: a persistent, scoped, expiring
@@ -163,6 +164,9 @@ func (s *Store) Add(g Grant) (Grant, error) {
 		g.CreatedAt = time.Now()
 	}
 	s.mu.Lock()
+	if g.Scope == ScopeWorkspace {
+		g.Workspace = cmp.Or(g.Workspace, s.workspace)
+	}
 	if err := s.validate(&g); err != nil {
 		s.mu.Unlock()
 		return Grant{}, err
@@ -305,7 +309,7 @@ func (s *Store) find(req Request, now time.Time) (Grant, bool) {
 	if g, ok := first(true); ok {
 		return g, true
 	}
-	if s.excluded[req.Tool] {
+	if s.excluded[req.Tool] || req.AlwaysAsk {
 		return Grant{}, false
 	}
 	return first(false)
@@ -493,7 +497,11 @@ func DenyReason(req Request) string {
 	if req.Tool == "shell" && testCommand(req.Subject) {
 		hint += " (or --allow tests, for test runs only)"
 	}
-	return hint + ", or add a standing grant"
+	hint += ", or add a standing grant"
+	if subject, _, _ := strings.Cut(req.Subject, "\n"); subject != "" {
+		hint += " (" + strutil.TruncateUTF8(subject, 80) + ")"
+	}
+	return hint
 }
 
 // tierFlagName is the name --allow takes for a tier: its alias when it has
@@ -513,7 +521,16 @@ func tierFlagName(tier string) string {
 // `go test ./...` grants `go test *`. It reports false when nothing grantable
 // remains — a subject that starts with a metacharacter, a word containing
 // "..", or a prefix too short to be a meaningful grant.
+//
+// JSON arguments grant exactly themselves: their words are no command prefix.
+// One holding a '*' is refused, as the '*' would match other arguments.
 func DerivePattern(subject string) (string, bool) {
+	if strings.HasPrefix(subject, "{") {
+		if strings.Contains(subject, "*") || strings.TrimSpace(subject) != subject || validatePattern(subject) != nil {
+			return "", false
+		}
+		return subject, true
+	}
 	if i := strings.IndexAny(subject, patternMetachars); i >= 0 {
 		subject = subject[:i]
 	}

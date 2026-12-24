@@ -18,7 +18,7 @@ expanded TUI panel / chat prompt).
 
 | Frontend | Mechanism |
 |---|---|
-| TUI | `ApprovalQueue` drains remaining asks into a visible batch; keys `a/d/A/D/v`; ctrl+c denies all. Shift+Tab or `/mode` chooses Manual/Auto/Plan. Policy runs before the queue, even for automatic tools. |
+| TUI | `ApprovalQueue` drains remaining asks into a visible batch; keys `y` yes, `a` always, `n` no, `v` details, `Y` yes all, `N`/`esc` no all; ctrl+c denies all. Shift+Tab or `/mode` chooses Manual/Auto/Plan. Policy runs before the queue, even for automatic tools. |
 | `exec` | `--mode auto|plan` uses the same policy and denies remaining asks. Legacy Manual flags remain `--allow <tier>` (repeatable) and `--allow-all`; do not combine them with mode flags. |
 | Jobs | Fixed per-job policy `allow`/`deny` recorded at creation; a goroutine drains and answers uniformly. Jobs created by the agent-facing `schedule` tool are always `deny`. |
 | Relay (ACP) | agent-relay asks over ACP with allow-once / reject-once options; a failed, cancelled or unanswered request denies. |

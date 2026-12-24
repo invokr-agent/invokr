@@ -543,6 +543,9 @@ var copiedToolCount = regexp.MustCompile(`(?i)^(?:(?:i'll|i will|let me) (?:insp
 // what it already knows.
 var investigableMarkers = []string{"go test", "go build", "npm", "pytest", "cargo", "make "}
 
+// notPath matches the dotted or slashed words that name no file.
+var notPath = regexp.MustCompile(`(?i)^(?:v?[0-9./-]+|and/or)$`)
+
 func needsInvestigation(prompt string) bool {
 	low := strings.ToLower(prompt)
 	for _, marker := range investigableMarkers {
@@ -551,7 +554,8 @@ func needsInvestigation(prompt string) bool {
 		}
 	}
 	for _, field := range strings.FieldsFunc(prompt, notTermRune) {
-		if len(field) > 3 && strings.ContainsAny(field, "./") {
+		field = strings.TrimRight(field, ".") // the end of a sentence is no path
+		if len(field) > 3 && strings.ContainsAny(field, "./") && !notPath.MatchString(field) {
 			return true
 		}
 	}
@@ -565,13 +569,18 @@ func (r *Runner) nudgeNoTools(ctx context.Context, req RunRequest, state *runSta
 	answer := strings.TrimSpace(result.answer)
 	if state.noToolNudges >= 2 || (state.noToolNudges == 1 && !copiedToolCount.MatchString(answer)) ||
 		state.callCount > 0 || result.toolCallCount > 0 || answer == "" ||
-		strings.HasSuffix(answer, "?") || !needsInvestigation(req.Message) {
+		strings.HasSuffix(answer, "?") || !needsInvestigation(req.Message) || !r.hasTools(req.SessionID) {
 		return false
 	}
 	state.noToolNudges++
 	r.logger.Warn("final answer ran no tools on a repository task; nudging to inspect first")
 	r.nudge(ctx, req, state, noToolNudge, "nudging to inspect the repository before answering")
 	return true
+}
+
+// hasTools ignores the tools manager: alone it has nothing to enable or run.
+func (r *Runner) hasTools(sessionID string) bool {
+	return slices.ContainsFunc(availableSpecs(r.turnProcessor.tools, sessionID), func(spec core.ToolSpec) bool { return spec.Name != "tools" })
 }
 
 // taskFreeMarkers are what the observed dead-end answers are made of: a
@@ -692,7 +701,7 @@ func (r *Runner) stopAfterTurn(state *runState, completion completionOutput, res
 // usable call. A tool that ran and failed remains an ordinary recoverable turn.
 func lengthRetryExhausted(completion completionOutput, result turnResult) (string, bool) {
 	if completion.lengthExhausted {
-		return "output limit reached after length retries", true
+		return events.LengthLimitNotice + " after length retries", true
 	}
 	if completion.lengthRetried && !completion.parseRecovered && hasParseFailure(result.outcomes) {
 		return "the tool call made after the length retry was unusable", true

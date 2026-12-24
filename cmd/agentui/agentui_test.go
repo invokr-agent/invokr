@@ -269,7 +269,7 @@ func TestNarrowRenderingWrapsAndShowsToolEllipsis(t *testing.T) {
 		"intro":    renderIntro(width, 40),
 		"response": renderResponseWithUsage(strings.Repeat("word ", 30), turn.TokenUsage{}, width),
 		"help":     wrapText(renderCommandHelp(width), width),
-		"approval": renderApprovalQueuePanel([]approval.QueueItem{{Pending: approval.Pending{Request: request}}}, 0, true, 0, defaultKeyMap(false), help.New(), width),
+		"approval": renderApprovalQueuePanel([]approval.QueueItem{{Pending: approval.Pending{Request: request}}}, 0, true, 0, approvalDetailHeight, defaultKeyMap(false), help.New(), width),
 	}
 	for name, view := range renders {
 		t.Run(name, func(t *testing.T) {
@@ -300,13 +300,13 @@ func TestApprovalRenderingPreservesSummaryAndExpandedFields(t *testing.T) {
 	}
 	item := approval.QueueItem{Pending: approval.Pending{Request: request}}
 
-	collapsed := ansi.Strip(renderApprovalQueuePanel([]approval.QueueItem{item}, 0, false, 0, defaultKeyMap(false), help.New(), 40))
+	collapsed := ansi.Strip(renderApprovalQueuePanel([]approval.QueueItem{item}, 0, false, 0, approvalDetailHeight, defaultKeyMap(false), help.New(), 40))
 	if got := strings.Count(collapsed, "unabridgedtoken"); got != 15 {
 		t.Fatalf("collapsed summary token count = %d, want 15: %q", got, collapsed)
 	}
 
-	expanded := ansi.Strip(renderApprovalQueuePanel([]approval.QueueItem{item}, 0, true, 0, defaultKeyMap(false), help.New(), 40))
-	expanded += ansi.Strip(renderApprovalQueuePanel([]approval.QueueItem{item}, 0, true, 100, defaultKeyMap(false), help.New(), 40))
+	expanded := ansi.Strip(renderApprovalQueuePanel([]approval.QueueItem{item}, 0, true, 0, approvalDetailHeight, defaultKeyMap(false), help.New(), 40))
+	expanded += ansi.Strip(renderApprovalQueuePanel([]approval.QueueItem{item}, 0, true, 100, approvalDetailHeight, defaultKeyMap(false), help.New(), 40))
 	for _, want := range []string{
 		"shell-tool", "write-tier", "Summary: unabridgedtoken",
 		"Reason: specific reason", "Details:", "complete command details",
@@ -327,7 +327,7 @@ func TestApprovalPanelRendersFieldGridAndDimNeighbours(t *testing.T) {
 	panel := renderApprovalQueuePanel([]approval.QueueItem{
 		{Pending: approval.Pending{Request: selected}},
 		{Pending: approval.Pending{Request: queued}},
-	}, 0, false, 0, defaultKeyMap(false), help.New(), width)
+	}, 0, false, 0, approvalDetailHeight, defaultKeyMap(false), help.New(), width)
 	plain := ansi.Strip(panel)
 
 	for _, want := range []string{"Run a shell command", "git clean -fd"} {
@@ -352,7 +352,7 @@ func TestApprovalPanelRendersFieldGridAndDimNeighbours(t *testing.T) {
 	if !strings.Contains(plain, "Y yes all") {
 		t.Fatalf("a queue of two lacks yes-to-all:\n%s", plain)
 	}
-	if !strings.Contains(plain, `a always "git clean *"`) {
+	if !strings.Contains(plain, "a always for 24h, this project: git clean *") {
 		t.Fatalf("panel missing the always-allow affordance:\n%s", plain)
 	}
 	assertLinesWithinWidth(t, panel, width)
@@ -364,6 +364,7 @@ func TestAlwaysAllowGrantsTheSubjectThenApproves(t *testing.T) {
 	broker := approval.NewBroker()
 	m := newTestModelWithQueue(ctx, broker)
 	m.grants = approval.NewStore(filepath.Join(t.TempDir(), "grants.json"))
+	m.grants.SetWorkspace("/repo/a")
 
 	done := make(chan approval.Decision, 1)
 	go func() {
@@ -374,6 +375,7 @@ func TestAlwaysAllowGrantsTheSubjectThenApproves(t *testing.T) {
 		done <- decision
 	}()
 	waitForQueueLen(t, m.approvalQueue, 1)
+	settlePanel(m)
 
 	m.updateKey(testTextKey("a")) //nolint:errcheck
 	if decision := <-done; !decision.Approved {
@@ -386,6 +388,13 @@ func TestAlwaysAllowGrantsTheSubjectThenApproves(t *testing.T) {
 	if grants[0].Tool != "shell" || grants[0].ArgPattern != "git clean *" {
 		t.Fatalf("grant = %+v, want it bound to the pattern derived from the subject", grants[0])
 	}
+	if _, ok := m.grants.Match(approval.Request{Tool: "shell", Tier: "code_execution", Subject: "git clean -fd"}); !ok {
+		t.Fatal("the grant does not apply in its own project")
+	}
+	m.grants.SetWorkspace("/repo/b")
+	if _, ok := m.grants.Match(approval.Request{Tool: "shell", Tier: "code_execution", Subject: "git clean -fd"}); ok {
+		t.Fatal("always-allow reached another project")
+	}
 }
 
 func TestAlwaysAllowRefusesARequestWithNoSubject(t *testing.T) {
@@ -397,6 +406,7 @@ func TestAlwaysAllowRefusesARequestWithNoSubject(t *testing.T) {
 
 	go broker.RequestApproval(ctx, approval.Request{Tool: "shell", Summary: "no subject"}) //nolint:errcheck
 	waitForQueueLen(t, m.approvalQueue, 1)
+	settlePanel(m)
 
 	m.updateKey(testTextKey("a")) //nolint:errcheck
 	// Nothing standing grants could match, so the request must stay pending
@@ -691,7 +701,7 @@ func TestModel_OverlayIsModalAndFloatsOverChat(t *testing.T) {
 	view := ansi.Strip(got.View().Content)
 	// The frame around the popup is still the chat's — the popup replaced
 	// nothing, it is drawn on top.
-	if !strings.Contains(view, "unmistakable-user-line") || !strings.Contains(view, "ask anything") {
+	if !strings.Contains(view, "unmistakable-user-line") || !strings.Contains(view, "esc closes the window above") {
 		t.Fatalf("chat should still be visible behind the popup:\n%s", view)
 	}
 	if !strings.Contains(view, "esc close") {
@@ -1083,6 +1093,13 @@ func waitForQueueLen(t *testing.T, q interface{ Len() int }, n int) {
 	t.Fatalf("timed out waiting for queue len=%d, got %d", n, q.Len())
 }
 
+// settlePanel draws the approval panel and lets it stand long enough for a
+// decision key to count.
+func settlePanel(m *model) {
+	m.syncChatViewport(true)
+	m.approvals.quietUntil = time.Time{}
+}
+
 func TestModel_QueueRendersWhenItemsPresent(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -1135,6 +1152,7 @@ func TestModel_NarrowApprovalFlowShowsDetailsBeforeDecision(t *testing.T) {
 		}
 	}
 
+	settlePanel(m)
 	m.updateKey(testTextKey("n")) //nolint:errcheck
 	if err := <-done; err == nil {
 		t.Fatal("approval succeeded after deny")
@@ -1156,6 +1174,7 @@ func TestModel_QueueApproveItem(t *testing.T) {
 		done <- err
 	}()
 	waitForQueueLen(t, m.approvalQueue, 1)
+	settlePanel(m)
 
 	m.updateKey(testTextKey("y")) //nolint:errcheck
 	select {
@@ -1183,6 +1202,7 @@ func TestModel_QueueDenyItem(t *testing.T) {
 		done <- err
 	}()
 	waitForQueueLen(t, m.approvalQueue, 1)
+	settlePanel(m)
 
 	m.updateKey(testTextKey("n")) //nolint:errcheck
 	select {
@@ -1210,6 +1230,7 @@ func TestModel_QueueApproveAll(t *testing.T) {
 		}()
 	}
 	waitForQueueLen(t, m.approvalQueue, 3)
+	settlePanel(m)
 
 	m.updateKey(testTextKey("Y")) //nolint:errcheck
 	for i := 0; i < 3; i++ {
@@ -1238,6 +1259,7 @@ func TestModel_QueueDenyAll_via_D(t *testing.T) {
 		}()
 	}
 	waitForQueueLen(t, m.approvalQueue, 2)
+	settlePanel(m)
 
 	m.updateKey(testTextKey("N")) //nolint:errcheck
 	for i := 0; i < 2; i++ {
@@ -1267,6 +1289,7 @@ func TestModel_QueueDenyAll_via_Esc(t *testing.T) {
 		}()
 	}
 	waitForQueueLen(t, m.approvalQueue, 2)
+	settlePanel(m)
 
 	m.updateKey(tea.KeyPressMsg{Code: tea.KeyEscape}) //nolint:errcheck
 	for i := 0; i < 2; i++ {
@@ -1294,6 +1317,7 @@ func TestModel_QueueCursorNav(t *testing.T) {
 		}()
 	}
 	waitForQueueLen(t, m.approvalQueue, 3)
+	settlePanel(m)
 
 	m.approvals.expanded = true
 	m.updateKey(testTextKey("j")) //nolint:errcheck
@@ -1324,6 +1348,7 @@ func TestModel_ApprovalDetailsScrollToEnd(t *testing.T) {
 		_, _ = broker.RequestApproval(ctx, approval.Request{Tool: "apply_patch", Details: strings.Join(details, "\n")})
 	}()
 	waitForQueueLen(t, m.approvalQueue, 1)
+	settlePanel(m)
 
 	m.updateKey(testTextKey("v")) //nolint:errcheck
 	initial := ansi.Strip(m.chatContent())
@@ -1733,10 +1758,11 @@ func TestModel_ApprovalOpenLocksTheInput(t *testing.T) {
 		done <- err
 	}()
 	waitForQueueLen(t, queue, 1)
+	settlePanel(m)
 
-	// A word with a decision letter in it must decide nothing and type nothing:
-	// the box stays empty and says where the keys go.
-	for _, ch := range []string{"a", "b", "c", " ", "x"} {
+	// Letters that are no key of the panel decide nothing and type nothing: the
+	// box stays empty and says where the keys go.
+	for _, ch := range []string{"b", "c", " ", "x"} {
 		m.updateKey(testTextKey(ch)) //nolint:errcheck
 	}
 	if queue.Len() != 1 {
@@ -1756,6 +1782,7 @@ func TestModel_ApprovalOpenLocksTheInput(t *testing.T) {
 	if !m.approvals.expanded {
 		t.Fatal("v must still expand the selected approval")
 	}
+	settlePanel(m)
 	m.updateKey(testTextKey("n")) //nolint:errcheck
 	if err := <-done; err == nil {
 		t.Fatal("n should still deny the selected request")
@@ -1784,6 +1811,7 @@ func TestModel_ApprovalOpenIgnoresPaste(t *testing.T) {
 		done <- err
 	}()
 	waitForQueueLen(t, queue, 1)
+	settlePanel(m)
 
 	// A paste that reads like a decision letter must neither type nor decide: the
 	// box stays empty and the request is still pending.
@@ -1867,6 +1895,7 @@ func TestModel_PendingApprovalDefersToChat(t *testing.T) {
 	if m.logPanel.mode != modeChat {
 		t.Fatal("pending approval should lock view switching in Chat")
 	}
+	settlePanel(m)
 	m.updateKey(testTextKey("y")) //nolint:errcheck
 	if err := <-done; err != nil {
 		t.Fatalf("approve pending request: %v", err)
@@ -2096,7 +2125,7 @@ func TestElideSubjectBreaksAtPipelineBoundariesAndElides(t *testing.T) {
 func TestApprovalPanelDropsARedundantWhy(t *testing.T) {
 	panel := func(summary string) string {
 		item := approval.QueueItem{Pending: approval.Pending{Request: approval.Request{Tool: "shell", Summary: summary, Subject: "git status"}}}
-		return ansi.Strip(renderApprovalQueuePanel([]approval.QueueItem{item}, 0, false, 0, defaultKeyMap(false), help.New(), 60))
+		return ansi.Strip(renderApprovalQueuePanel([]approval.QueueItem{item}, 0, false, 0, approvalDetailHeight, defaultKeyMap(false), help.New(), 60))
 	}
 	if got := panel("Run git status"); strings.Contains(got, "Run git status") {
 		t.Fatalf("panel repeats the subject as its why:\n%s", got)

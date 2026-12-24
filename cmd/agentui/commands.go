@@ -70,23 +70,26 @@ var commandRegistry []commandSpec
 
 func init() {
 	commandRegistry = []commandSpec{
+		// The ones most used lead: this is the order / and /help list them in.
+		// mode stays before model: enter takes the first match, and /mode matches both.
+		{name: "help", usage: "/help", summary: "show this help", handler: runHelpCommand},
+		{name: "mode", usage: "/mode [manual|auto|plan]", summary: "show or set session mode (shift+tab cycles)", handler: voidCmd((*model).setApprovalMode)},
+		{name: "model", usage: "/model [name]", summary: "list or switch models", handler: runModelCommand, plain: sessionText(plainModelText)},
+		{name: "clear", usage: "/clear", summary: "start a new session (keep saved history and memory)", handler: runClearCommand},
+		{name: "compact", usage: "/compact", summary: "compact context now (mid-turn: before the next model call)", handler: runCompactCommand, plain: compactPlain},
 		{name: "agents", usage: "/agents", summary: "list custom agents", handler: runBackendCommand, plain: runPlainBackend, needsBackend: true},
 		{name: "approvals", usage: "/approvals [manual|auto|plan]", summary: "alias for /mode", handler: voidCmd((*model).setApprovalMode)},
-		{name: "mode", usage: "/mode [manual|auto|plan]", summary: "show or set session mode (shift+tab cycles)", handler: voidCmd((*model).setApprovalMode)},
 		{name: "publishing", usage: "/publishing [ask|allow]", summary: "publishing permission for this Auto session", handler: voidCmd((*model).setPublishing)},
 		{name: "network", usage: "/network [ask|allow]", summary: "network access without asking for this Auto session", handler: voidCmd((*model).setAutoNetwork)},
 		{name: "reads", usage: "/reads [workspace|ask]", summary: "reads outside the workspace: refuse, or ask each time (this session)", handler: voidCmd((*model).setReads)},
-		{name: "clear", usage: "/clear", summary: "start a new session (keep saved history and memory)", handler: runClearCommand},
-		{name: "compact", usage: "/compact", summary: "compact context now (mid-turn: before the next model call)", handler: runCompactCommand, plain: compactPlain},
 		{name: "usage", usage: "/usage", summary: "show token usage", handler: runContextCommand, plain: sessionText(plainContextText)},
 		{name: "grants", usage: grantUsageLine, summary: "manage standing approval grants and denials", handler: textCmd((*model).grantsCommand)},
-		{name: "help", usage: "/help", summary: "show this help", handler: runHelpCommand},
 		{name: "jobs", usage: "/jobs [run <name>]", summary: "list or run scheduled jobs", handler: runJobsCommand, plain: runPlainBackend, needsBackend: true},
 		{name: "logs", usage: "/logs", summary: "open runtime logs", handler: runLogsCommand},
 		{name: "memory", usage: "/memory", summary: "show memory status and recent records", handler: runBackendCommand, plain: runPlainBackend, needsBackend: true},
-		{name: "model", usage: "/model [name]", summary: "list or switch models", handler: runModelCommand, plain: sessionText(plainModelText)},
 		{name: "reasoning", usage: "/reasoning [none|minimal|low|medium|high|xhigh|max|default]", summary: "show or set llama.cpp reasoning effort", handler: sessionCmd(reasoningFeedback), plain: sessionText(reasoningFeedback)},
 		{name: "profile", usage: "/profile [name]", summary: "list profiles or switch model+prompt", handler: sessionCmd(profileCommandText), plain: sessionText(profileCommandText)},
+		{name: "ps", usage: psUsage, summary: "list background commands, read a log, or stop one", handler: textCmd((*model).processCommand)},
 		{name: "progress", usage: "/progress [all|new|off]", summary: "show or set tool progress", handler: voidCmd((*model).setProgress)},
 		{name: "recorded", usage: "/recorded", summary: "show recorded calls for this request (alt+r)", handler: func(m *model, _ string, _ []string) tea.Cmd { m.showRecorded(); return nil }, plain: func(context.Context, CommandBackend, turn.Session, string, []string) (string, bool) {
 			return "Recorded-call overlay unavailable in plain mode; see printed execution history", true
@@ -411,7 +414,7 @@ func runPlainBackend(ctx context.Context, backend CommandBackend, _ turn.Session
 func plainContextText(session turn.Session, _ []string) string {
 	usage, ok := sessionUsage(session)
 	if !ok || !usage.Available {
-		return "usage unavailable"
+		return noUsageYet
 	}
 	breakdown := usageBreakdownOf(usage, contextBreakdown(session))
 	return usagePlainText(usage, breakdown, usageGroups(breakdown), compactionEstimate(session),
@@ -453,10 +456,12 @@ func runClearCommand(m *model, _ string, _ []string) tea.Cmd {
 	return tea.Quit
 }
 
+const noUsageYet = "no usage yet: it shows after the first reply"
+
 func runContextCommand(m *model, _ string, _ []string) tea.Cmd {
 	usage, ok := sessionUsage(m.session)
 	if !ok || !usage.Available {
-		m.commandMessage("usage unavailable")
+		m.commandMessage(noUsageYet)
 	} else {
 		m.openUsagePanel(usage, usageBreakdownOf(usage, contextBreakdown(m.session)), compactionThreshold(m.session, usage.ContextWindowTokens))
 	}

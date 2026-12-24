@@ -49,6 +49,7 @@ func NewSetupCmd() *cobra.Command {
 			if result.MemoryEnabled {
 				_, _ = fmt.Fprintln(out, "Built-in memory: enabled (Zerfoo models download on first use)")
 			}
+			_, _ = fmt.Fprintln(out, "\nNext: run `invokr` in your project folder. `invokr doctor` checks this setup.")
 			return nil
 		},
 	}

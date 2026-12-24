@@ -154,16 +154,26 @@ func classifyFlagsOnly(args, readFlags []string, maxInputs int) shellTier {
 			}
 			continue
 		}
-		if readFlags != nil && !slices.Contains(readFlags, flagName(arg)) {
-			return shellTierWrite
-		}
-		// A `--flag=value` value never reaches the non-flag branch above, so
-		// check it here or `wc --files0-from=/etc/passwd` stays readonly.
-		if _, value, ok := strings.Cut(arg, "="); ok && argEscapesWorkspace(value) {
+		if readFlags != nil && !slices.Contains(readFlags, flagName(arg)) || flagEscapesWorkspace(arg) {
 			return shellTierWrite
 		}
 	}
 	return shellTierReadonly
+}
+
+// flagEscapesWorkspace reports whether the value a flag carries can name a file
+// outside the workspace.
+func flagEscapesWorkspace(arg string) bool {
+	// A short flag can carry its value attached (`grep -f/etc/passwd`): one with
+	// a separator fails closed. A lone trailing one is a delimiter (`cut -d/`)
+	// or names a directory.
+	if !strings.HasPrefix(arg, "--") && strings.Contains(strings.TrimSuffix(arg, "/"), "/") {
+		return true
+	}
+	// A `--flag=value` value is no argument of its own, so check it here or
+	// `wc --files0-from=/etc/passwd` stays readonly.
+	_, value, ok := strings.Cut(arg, "=")
+	return ok && argEscapesWorkspace(value)
 }
 
 // argEscapesWorkspace reports whether a non-flag argument can name a file

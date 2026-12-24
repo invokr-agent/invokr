@@ -17,6 +17,7 @@ import (
 func TestRenderChecksExitsNonzeroWithRemedy(t *testing.T) {
 	var out bytes.Buffer
 	err := renderChecks(&out, []checkResult{
+		{name: "lsp", status: "warn", detail: "no language server", remedy: "install one"},
 		{name: "provider", status: "ok", detail: "fine"},
 		{name: "model", status: "warn", detail: "unknown", remedy: "set provider.model"},
 		{name: "grants", status: "fail", detail: "bad json", remedy: "delete grants.json"},
@@ -30,7 +31,10 @@ func TestRenderChecksExitsNonzeroWithRemedy(t *testing.T) {
 			t.Fatalf("output missing %q:\n%s", want, text)
 		}
 	}
-	if strings.Count(text, "remedy:") != 2 {
+	if strings.Index(text, "optional:") < strings.Index(text, "FAIL") || strings.Index(text, "lsp") < strings.Index(text, "optional:") {
+		t.Fatalf("optional checks are not listed after the required ones:\n%s", text)
+	}
+	if strings.Count(text, "remedy:") != 3 {
 		t.Fatalf("ok checks should not print a remedy:\n%s", text)
 	}
 }
@@ -70,6 +74,11 @@ func TestCheckProviderAndModel(t *testing.T) {
 	}
 	if got := checkModel("", ids); got.status != "ok" || !strings.Contains(got.detail, "local-model") {
 		t.Fatalf("expected empty model to fall back to first served, got %+v", got)
+	}
+	for _, base := range []string{server.URL, server.URL + "/", server.URL + "/v1/"} {
+		if _, res := checkProvider(context.Background(), config.ProviderConfig{BaseURL: base}); res.status != "ok" {
+			t.Errorf("base URL %q works in the client, doctor says %+v", base, res)
+		}
 	}
 	missing := checkModel("other-model", ids)
 	if missing.status != "fail" || missing.remedy == "" {

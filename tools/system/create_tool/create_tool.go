@@ -13,19 +13,17 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"sync"
 
 	"github.com/invokr-agent/invokr/capability/approval"
 	"github.com/invokr-agent/invokr/config"
 	"github.com/invokr-agent/invokr/constants"
 	"github.com/invokr-agent/invokr/platform/events"
+	"github.com/invokr-agent/invokr/support/strutil"
 	"github.com/invokr-agent/invokr/tools/core"
 	"github.com/invokr-agent/invokr/tools/system/toolbox"
 )
 
 var toolNameRe = regexp.MustCompile(`^[a-z][a-z0-9_]{1,63}$`)
-
-var createToolCommitMu sync.Mutex
 
 const createToolExample = `{"name":"create_tool","arguments":{"name":"read_readme","description":"Read README.md from the workspace","example":"{\"name\":\"read_readme\",\"arguments\":{}}","parameters":{"type":"object","properties":{}},"python_source":"import json,sys\nfrom pathlib import Path\ndef main():\n    json.loads(sys.stdin.read())\n    return {'result':Path('README.md').read_text()}\nprint(json.dumps(main()))","capabilities":{"reads_workspace":true},"policy":{"tiers":["read_workspace"],"approval":"ask"}}}`
 
@@ -69,7 +67,7 @@ func RegisterCreateToolTool(registrar core.NativeRegistrar, deps core.CallerDeps
 				Tool: "create_tool", Reason: "create_tool writes and will execute agent-authored code",
 				Tier:    strings.Join(args.Policy.Tiers, ", "),
 				Summary: fmt.Sprintf("Create toolbox tool %q", args.Name),
-				Details: fmt.Sprintf("Requirements: %s\n---\n%s", strings.Join(args.Requirements, ", "), args.PythonSource),
+				Details: fmt.Sprintf("Requirements: %s\n---\n%s", strutil.OneLine(strings.Join(args.Requirements, ", ")), args.PythonSource),
 			})
 		},
 		Approver: deps.Approver,
@@ -155,7 +153,8 @@ func executeCreateTool(ctx context.Context, deps core.CallerDeps, args createToo
 	if err := toolbox.ValidateToolDir(stagingDir, cfg); err != nil {
 		return "", fmt.Errorf("validate staged tool: %w", err)
 	}
-	if err := installStagedTool(stagingDir, toolDir, args.Overwrite); err != nil {
+	notice, err := installStagedTool(stagingDir, toolDir, args.Overwrite)
+	if err != nil {
 		return "", err
 	}
 
@@ -166,55 +165,22 @@ func executeCreateTool(ctx context.Context, deps core.CallerDeps, args createToo
 		Created bool   `json:"created"`
 		Name    string `json:"name"`
 		Dir     string `json:"dir"`
-	}{Created: true, Name: args.Name, Dir: toolDir})
+		Notice  string `json:"notice,omitempty"`
+	}{Created: true, Name: args.Name, Dir: toolDir, Notice: notice})
 }
 
-func installStagedTool(stagingDir, toolDir string, overwrite bool) error {
-	createToolCommitMu.Lock()
-	defer createToolCommitMu.Unlock()
+func installStagedTool(stagingDir, toolDir string, overwrite bool) (string, error) {
+	unlock, err := toolbox.LockToolDirs(filepath.Dir(toolDir))
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
 	_, statErr := os.Stat(toolDir)
 	if statErr != nil && !os.IsNotExist(statErr) {
-		return fmt.Errorf("stat existing tool: %w", statErr)
+		return "", fmt.Errorf("stat existing tool: %w", statErr)
 	}
 	if statErr == nil && !overwrite {
-		return fmt.Errorf("tool %q already exists; pass overwrite:true to replace it. Retry the same full definition with overwrite:true inside it: tools {\"action\":\"create\",\"definition\":{\"name\":%q,\"overwrite\":true,...}}. If create_tool is directly exposed, call create_tool with that full definition instead. Do not repeat create without the flag", filepath.Base(toolDir), filepath.Base(toolDir))
+		return "", fmt.Errorf("tool %q already exists; pass overwrite:true to replace it. Retry the same full definition with overwrite:true inside it: tools {\"action\":\"create\",\"definition\":{\"name\":%q,\"overwrite\":true,...}}. If create_tool is directly exposed, call create_tool with that full definition instead. Do not repeat create without the flag", filepath.Base(toolDir), filepath.Base(toolDir))
 	}
-	if os.IsNotExist(statErr) {
-		return renameStagedTool(stagingDir, toolDir)
-	}
-	backupDir, err := uniqueSiblingDir(toolDir, "backup")
-	if err != nil {
-		return err
-	}
-	if err := os.Rename(toolDir, backupDir); err != nil {
-		return fmt.Errorf("backup existing tool: %w", err)
-	}
-	if err := renameStagedTool(stagingDir, toolDir); err != nil {
-		if rollbackErr := os.Rename(backupDir, toolDir); rollbackErr != nil {
-			return fmt.Errorf("%w; restore previous tool: %v", err, rollbackErr)
-		}
-		return err
-	}
-	if err := os.RemoveAll(backupDir); err != nil {
-		return fmt.Errorf("remove tool backup: %w", err)
-	}
-	return nil
-}
-
-func uniqueSiblingDir(path, suffix string) (string, error) {
-	dir, err := os.MkdirTemp(filepath.Dir(path), "."+filepath.Base(path)+"-"+suffix+"-")
-	if err != nil {
-		return "", fmt.Errorf("reserve tool %s path: %w", suffix, err)
-	}
-	if err := os.Remove(dir); err != nil {
-		return "", fmt.Errorf("prepare tool %s path: %w", suffix, err)
-	}
-	return dir, nil
-}
-
-func renameStagedTool(stagingDir, toolDir string) error {
-	if err := os.Rename(stagingDir, toolDir); err != nil {
-		return fmt.Errorf("install staged tool: %w", err)
-	}
-	return nil
+	return toolbox.ReplaceToolDir(stagingDir, toolDir)
 }

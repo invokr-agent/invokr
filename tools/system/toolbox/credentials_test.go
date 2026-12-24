@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/invokr-agent/invokr/config"
 	"github.com/invokr-agent/invokr/tools/core"
@@ -109,4 +110,36 @@ func TestWriteToolSecretIsOwnerOnly(t *testing.T) {
 			t.Fatalf("WriteToolSecret(%q, %q) succeeded", tc[0], tc[1])
 		}
 	}
+}
+
+func TestWriteToolSecretWaitsForASwap(t *testing.T) {
+	root := t.TempDir()
+	writePlugin(t, root, "cred_tool", credentialEcho, nil)
+	live, aside := filepath.Join(root, "cred_tool"), filepath.Join(root, ".aside")
+	unlock, err := LockToolDirs(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	if err := os.Rename(live, aside); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := WriteToolSecret(root, "cred_tool", "gho_TEST")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("did not wait for the swap: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if err := os.Rename(aside, live); err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	assertFile(t, filepath.Join(live, secretsFile), `{"token":"gho_TEST"}`)
 }

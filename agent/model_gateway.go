@@ -533,7 +533,7 @@ func (g *OpenAIModelGateway) retryWithoutThinking(ctx context.Context, sessionID
 	}
 	g.lengthRetriesUsed, g.reasoningOverflowRetries = g.lengthRetriesUsed+1, g.reasoningOverflowRetries+1
 	output.lengthRetried = true
-	events.Notice(ctx, g.events, sessionID, g.parentSessionID, "output limit reached while reasoning; retrying without thinking")
+	events.Notice(ctx, g.events, sessionID, g.parentSessionID, fmt.Sprintf("%s, retry %d of %d", events.LengthLimitNotice, g.lengthRetriesUsed, maxLengthRetries))
 	g.logger.Warn("completion hit the output limit with no tool call; retrying with thinking disabled", zap.Int("attempt", g.lengthRetriesUsed))
 	return true
 }

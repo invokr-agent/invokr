@@ -11,6 +11,7 @@ import (
 	"github.com/sergi/go-diff/diffmatchpatch"
 
 	"github.com/antonikliment/tuikit"
+	"github.com/invokr-agent/invokr/support/strutil"
 	"github.com/invokr-agent/invokr/surface/ui"
 )
 
@@ -179,7 +180,8 @@ func renderDiffSections(sections []patchSection, raw string, width, maxLines int
 // renderPatchSection is one file's diff: a "path +N −M" header over the
 // tinted unified body.
 func renderPatchSection(s patchSection, width, budget int) string {
-	header := "    " + ui.Invokr.Text.Bold(true).Render(s.path)
+	s.path, s.before, s.after = strutil.VisibleControls(s.path), strutil.VisibleControls(s.before), strutil.VisibleControls(s.after)
+	header := "    " + ui.Invokr.Text.Bold(true).Render(strutil.OneLine(s.path))
 	if s.deleted {
 		return header + " " + ui.Invokr.Danger.Render("(deleted)")
 	}
@@ -211,5 +213,5 @@ func lineDelta(before, after string) (adds, dels int) {
 // capped at maxLines (0 = uncapped). It also serves text that does not parse
 // as an apply_patch patch.
 func renderDiffBlock(diff string, width, maxLines int) string {
-	return strings.Join(cappedLines(diff, width, maxLines, renderApprovalDetailLine), "\n")
+	return strings.Join(cappedLines(strutil.VisibleControls(diff), width, maxLines, renderApprovalDetailLine), "\n")
 }

@@ -8,7 +8,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -62,4 +64,48 @@ func ExtractJSONObject(raw string) string {
 		return raw
 	}
 	return string(object)
+}
+
+// VisibleControls makes text safe to draw on a terminal: characters that would
+// move the cursor, restyle or reorder the line, or that take no space on it,
+// become marks that are read, not obeyed. Newlines and tabs are layout and stay;
+// a CRLF ending is a newline.
+func VisibleControls(s string) string {
+	if !strings.ContainsFunc(s, unseen) {
+		return s
+	}
+	var b strings.Builder
+	runes := []rune(strings.ReplaceAll(s, "\r\n", "\n"))
+	for i, r := range runes {
+		switch {
+		case !unseen(r) || r == utf8.RuneError || joinsEmoji(runes, i): // a raw invalid byte is written as U+FFFD
+			b.WriteRune(r)
+		case r < 0x20:
+			b.WriteRune('␀' + r)
+		case r == 0x7f:
+			b.WriteRune('␡')
+		default:
+			fmt.Fprintf(&b, "<U+%04X>", r)
+		}
+	}
+	return b.String()
+}
+
+// OneLine is VisibleControls for a value that is drawn on one line.
+func OneLine(s string) string { return strings.ReplaceAll(VisibleControls(s), "\n", " ␊ ") }
+
+func unseen(r rune) bool {
+	switch {
+	case r == '\n' || r == '\t' || unicode.Is(unicode.Prepended_Concatenation_Mark, r): // the latter are drawn, in Arabic
+		return false
+	case r == utf8.RuneError || r >= 0xE0000 && r < 0xE1000: // tags and variation selectors that no font draws
+		return true
+	}
+	return unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp, unicode.Other_Default_Ignorable_Code_Point)
+}
+
+// joinsEmoji reports a zero-width joiner between two emoji, which draws them as one.
+func joinsEmoji(runes []rune, i int) bool {
+	emoji := func(r rune) bool { return r > unicode.MaxLatin1 && unicode.IsSymbol(r) }
+	return runes[i] == '\u200d' && i > 0 && i+1 < len(runes) && (emoji(runes[i-1]) || runes[i-1] == '\ufe0f') && emoji(runes[i+1])
 }

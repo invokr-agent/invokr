@@ -93,3 +93,17 @@ func TestExtractJSONObjectUndecodableSpans(t *testing.T) {
 		}
 	}
 }
+
+func TestVisibleControls(t *testing.T) {
+	for in, want := range map[string]string{
+		"plain\ttext\n": "plain\ttext\n", "a\r\nb": "a\nb", "a\rb": "a␍b", "\x1b[31m\x00\x7f": "␛[31m␀␡",
+		"\u009b1A": "<U+009B>1A", "a\u202eb\u2066": "a<U+202E>b<U+2066>", "raw\x9b": "raw\uFFFD",
+		"r\u200bm\u00ad\u2060\ufeff": "r<U+200B>m<U+00AD><U+2060><U+FEFF>", "a\u2028b\u2029": "a<U+2028>b<U+2029>",
+		"a\u200db\u200c": "a<U+200D>b<U+200C>", "x\U000E0041": "x<U+E0041>", "\u3164": "<U+3164>",
+		"\U0001F468\u200d\U0001F469 \u2764\ufe0f\u200d\U0001F525": "\U0001F468\u200d\U0001F469 \u2764\ufe0f\u200d\U0001F525",
+	} {
+		if got := VisibleControls(in); got != want {
+			t.Errorf("VisibleControls(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

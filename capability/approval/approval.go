@@ -15,15 +15,23 @@ type Request struct {
 	ReadOnly, Confined, Writes, Network, Publishes, Protected bool
 	// RequiresScopedApproval keeps opaque execution behind a per-call decision in Auto.
 	RequiresScopedApproval bool
+	// AlwaysAsk refuses standing grants in every mode.
+	AlwaysAsk bool
 	// NetworkPreapproved marks network the operator allowed in config
 	// (shell.allow_network_commands, *.auto_network), so Auto does not ask.
 	NetworkPreapproved bool
-	Paths              []string
-	PolicyChecked      bool
+	// NetworkGrantable lets a standing grant answer Auto's network prompt.
+	NetworkGrantable bool
+	Paths            []string
+	PolicyChecked    bool
 	// Pinned marks a request raised by a turn nobody local started (a chat contact
 	// on a shared TUI). Only those may be answered remotely; the host's own
 	// requests belong to the human at the terminal.
 	Pinned bool
+	// CallID and Order name the tool call that asks and its place among the
+	// calls of the model; Step is the same for all calls of one reply. See WithCall.
+	CallID      string
+	Order, Step int64
 	// Subject is the canonical, matchable argument string for this call (for
 	// shell, the command line). It is the ONLY thing standing grants match
 	// against: a request that leaves it empty can never be auto-approved by a
@@ -82,6 +90,9 @@ func (b *Broker) RequestApproval(ctx context.Context, req Request) (Decision, er
 	req.Tool = strings.TrimSpace(req.Tool)
 	req.Tool = cmp.Or(req.Tool, "tool")
 	req.Pinned = Pinned(ctx)
+	if call, ok := ctx.Value(modelCallKey{}).(modelCall); ok {
+		req.CallID, req.Order, req.Step = call.id, call.order, call.step
+	}
 	if strings.TrimSpace(req.ID) == "" {
 		req.ID = uuid.NewString()
 	}

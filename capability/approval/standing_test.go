@@ -585,6 +585,11 @@ func TestDerivePattern(t *testing.T) {
 		{"| sort", "", false},
 		{"", "", false},
 		{"cat ../secrets", "", false},
+		{`{"expression":"2+2"}`, `{"expression":"2+2"}`, true},
+		{`{"a": "x", "b": "y"}`, `{"a": "x", "b": "y"}`, true},
+		{`{"expression":"2*3"}`, "", false}, // '*' would match other arguments
+		{`{"q":"a|b"}`, "", false},
+		{`{"q":"x"} `, "", false}, // stored trimmed, so it would never match
 	}
 	for _, tc := range cases {
 		got, ok := DerivePattern(tc.subject)
@@ -624,7 +629,7 @@ func TestAllowTests(t *testing.T) {
 		t.Error("tests must not approve a non-shell tool")
 	}
 	reason := DenyReason(Request{Tool: "shell", Tier: "execute_write_command", Subject: "go test ./..."})
-	if !strings.Contains(reason, "--allow tests") || strings.Contains(reason, "execute_") {
+	if !strings.Contains(reason, "--allow tests") || !strings.HasSuffix(reason, "(go test ./...)") || strings.Contains(reason, "execute_") {
 		t.Fatalf("DenyReason for a test run = %q", reason)
 	}
 }

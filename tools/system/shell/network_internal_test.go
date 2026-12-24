@@ -45,10 +45,10 @@ func TestShellApprovalDescribesActualNetworkBoundary(t *testing.T) {
 		tier                 shellTier
 		sandboxExec, allowed bool
 	}{
-		{"python3 script.py", "network isolated", shellTierWrite, true, false},
-		{"python3 script.py", "host network available", shellTierWrite, true, true},
-		{"touch output", "network isolated", shellTierWrite, false, false},
-		{"git fetch", "host network available", shellTierNetwork, false, false},
+		{"python3 script.py", "has no network", shellTierWrite, true, false},
+		{"python3 script.py", "can use the network", shellTierWrite, true, true},
+		{"touch output", "has no network", shellTierWrite, false, false},
+		{"git fetch", "can use the network", shellTierNetwork, false, false},
 	} {
 		plan := preparedShellCommand{line: tc.line, tier: tc.tier, sandboxExec: tc.sandboxExec, allowNetwork: tc.allowed}
 		req, err := shellApprovalRequest(config.ShellConfig{}, plan)

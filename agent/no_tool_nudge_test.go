@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"github.com/invokr-agent/invokr/tools/core"
 )
 
 // A run that answers a prompt naming a build command without touching a tool is
@@ -52,6 +54,21 @@ func TestRunnerNudgesZeroToolAnswerOnlyOnce(t *testing.T) {
 	}
 	if !strings.Contains(resp.Message, "really passes") {
 		t.Fatalf("Message = %q, want the second answer to be final", resp.Message)
+	}
+}
+
+func TestRunnerDoesNotNudgeWithoutTools(t *testing.T) {
+	runner := testRunner(t, nil, []string{
+		`{"type":"reply","message":"It passes."}`,
+		`{"type":"reply","message":"It really passes."}`,
+	})
+	runner.turnProcessor.tools.RegisterNative(core.ToolSpec{Name: "tools"}, okHandler) // always advertised, even with --tools none
+	resp, err := runner.Run(context.Background(), RunRequest{SessionID: "s1", Message: "does go test pass?"})
+	if err != nil || resp.Message != "It passes." {
+		t.Fatalf("Message = %q, err = %v, want the first answer", resp.Message, err)
+	}
+	if got := len(runner.modelGateway.(*sequenceGateway).continueRequests); got != 0 {
+		t.Fatalf("continuations = %d, want no nudge", got)
 	}
 }
 
@@ -141,6 +158,8 @@ func TestNoToolNudgeStandsDown(t *testing.T) {
 	}{
 		{"clarification question", "does go test pass?", "Which package should I check?"},
 		{"no path or command", "who wrote the go language?", "Google."},
+		{"version, date and and/or are no path", "Is 1.25.3 and/or v1.26 out on 12/24/2026?", "Both."},
+		{"full stop is no path", "What did we talk about? One sentence.", "Retry policies."},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

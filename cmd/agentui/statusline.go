@@ -1,11 +1,13 @@
 package agentui
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/invokr-agent/invokr/capability/agentprompt"
+	"github.com/invokr-agent/invokr/capability/approval"
 	"github.com/invokr-agent/invokr/surface/ui"
 
 	"charm.land/lipgloss/v2"
@@ -20,6 +22,7 @@ const (
 	glyphModel  = "\uf2db"     // microchip
 	glyphEffort = "\u25d4"     // ◔ reasoning effort
 	glyphMode   = "\uf023"     // lock (Nerd Font, nf-fa-lock): approval mode
+	glyphYOLO   = "\uf09c"     // open lock (Nerd Font, nf-fa-unlock): nothing is asked
 )
 
 // statusline is the row under the input: which directory the agent works in,
@@ -29,6 +32,7 @@ const (
 // frame. The model is read live, because /model switches it.
 type statusline struct {
 	folder, branch string
+	running        int // background commands
 }
 
 func newStatusline() statusline {
@@ -61,7 +65,14 @@ func (s statusline) view(model, reasoning, mode string, width int) string {
 	// The row is grey: it reports where the agent works and what answers, which
 	// is metadata, not attention. Only the mode cell carries a colour, and it is
 	// one accent, because the mode is the thing the user must see at a glance.
-	cells := []string{cell(glyphMode, ui.Invokr.Warn, mode)}
+	lock := glyphMode
+	if mode == string(approval.YOLO) {
+		lock = glyphYOLO
+	}
+	cells := []string{cell(lock, ui.Invokr.Warn, mode)}
+	if s.running > 0 {
+		cells = append(cells, ui.Invokr.Info.Render(fmt.Sprintf("%d running (/ps)", s.running)))
+	}
 	if s.folder != "" {
 		cells = append(cells, cell(glyphFolder, ui.Invokr.Muted, s.folder))
 	}

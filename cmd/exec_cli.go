@@ -13,8 +13,10 @@ import (
 	"github.com/invokr-agent/invokr/platform/events"
 	"github.com/invokr-agent/invokr/platform/runtime"
 	"github.com/invokr-agent/invokr/platform/turn"
+	"github.com/invokr-agent/invokr/support/strutil"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -37,7 +39,7 @@ func NewExecCmd(services ServicesProvider, appConfig *config.AppConfig) *cobra.C
 	cmd := &cobra.Command{
 		Use:     "exec [prompt|-]",
 		Short:   "Run the agent non-interactively",
-		Long:    "The same agent as the TUI, without a terminal: one prompt in, one\nanswer out, exit code 0. Reads the prompt from the argument, or from\nstdin when it is '-' or absent.\n\nTool approvals auto-DENY here, because nobody is watching. Opt in per\ntier with --allow, or to everything with --allow-all; neither combines\nwith --mode.\n\n--resume <id>/--last continue a stored session, spelled the same as on\nthe interactive agent.",
+		Long:    "The same agent as the TUI, without a terminal: one prompt in, one\nanswer out. The exit code is 0 unless the run fails or a tool call is\nrefused. Reads the prompt from the argument, or from\nstdin when it is '-' or absent.\n\nTool approvals auto-DENY here, because nobody is watching. Opt in per\ntier with --allow, or to everything with --allow-all; neither combines\nwith --mode.\n\n--resume <id>/--last continue a stored session, spelled the same as on\nthe interactive agent.",
 		Example: "  invokr exec \"list the failing tests\"\n  git diff | invokr exec -                       # prompt on stdin\n  invokr exec --json \"...\" | jq .                # JSONL event ledger\n  invokr exec --allow read-only \"...\"            # let it read the workspace\n  invokr exec --allow tests \"why does go test fail?\"  # and run the tests\n  invokr exec --last \"and now write the fix\"     # continue the last session",
 		GroupID: groupRun,
 		Args:    cobra.MaximumNArgs(1),
@@ -177,7 +179,25 @@ func runExecPrompt(ctx context.Context, s runtime.Services, out io.Writer, errOu
 		progress.persistInterrupted(ctx, s, sessionID, prompt)
 		return err
 	}
-	return completeExecResponse(out, errOut, sessionID, s.App.Provider.Model, resp, opts)
+	if err := completeExecResponse(out, errOut, sessionID, s.App.Provider.Model, resp, opts); err != nil {
+		return err
+	}
+	failures, _ := withoutDenied(resp)
+	n := len(resp.ToolFailures) - len(failures)
+	n += len(slices.DeleteFunc(slices.Clone(resp.ExecutionEvidence), func(e turn.ExecutionEvidence) bool { return e.Code != turn.CodeChildDenied }))
+	if n > 0 {
+		return fmt.Errorf("%d tool call(s) refused", n)
+	}
+	return nil
+}
+
+// withoutDenied leaves out the refusals the progress trace already printed.
+func withoutDenied(resp turn.AgentResponse) ([]turn.ToolOutcome, []turn.ExecutionEvidence) {
+	failures := slices.DeleteFunc(slices.Clone(resp.ToolFailures), func(f turn.ToolOutcome) bool { return f.Kind == turn.OutcomeKindDenied })
+	evidence := slices.DeleteFunc(slices.Clone(resp.ExecutionEvidence), func(e turn.ExecutionEvidence) bool {
+		return e.Outcome == turn.OutcomeKindDenied || e.Code == turn.OutcomeKindDenied
+	})
+	return failures, evidence
 }
 
 // completedEnvelope is the thread.completed ledger record: the outcome ledger
@@ -205,7 +225,8 @@ func completeExecResponse(out, errOut io.Writer, sessionID string, model string,
 	// guard (failed attempts, execution history) goes to stderr; --json
 	// callers get the same facts as tool_failures/tool_flagged in the JSONL.
 	if !opts.jsonOutput && opts.schemaPath == "" {
-		if guard := strings.TrimSpace(turn.AppendExecutionGuard(turn.AppendToolOutcomeGuard("", resp.ToolFailures), resp.ExecutionEvidence)); guard != "" {
+		failures, evidence := withoutDenied(resp)
+		if guard := strings.TrimSpace(turn.AppendExecutionGuard(turn.AppendToolOutcomeGuard("", failures), evidence)); guard != "" {
 			_, _ = fmt.Fprintln(errOut, guard)
 		}
 	}
@@ -268,15 +289,16 @@ func handleExecEvent(out io.Writer, errOut io.Writer, event events.Event, jsonOu
 	// land in one terminal.
 	r := newRenderer(errOut)
 	if event.Tool != nil {
+		name := strutil.VisibleControls(event.Tool.Name)
 		switch event.Type {
 		case events.EventToolStarted:
-			_, _ = fmt.Fprintf(errOut, "%s %s\n", r.muted("tool started:"), event.Tool.Name)
+			_, _ = fmt.Fprintf(errOut, "%s %s\n", r.muted("tool started:"), name)
 		case events.EventToolCompleted:
-			_, _ = fmt.Fprintf(errOut, "%s %s\n", r.success("tool completed:"), event.Tool.Name)
+			_, _ = fmt.Fprintf(errOut, "%s %s\n", r.success("tool completed:"), name)
 		case events.EventToolFailed:
-			_, _ = fmt.Fprintf(errOut, "%s %s: %s\n", r.danger("tool failed:"), event.Tool.Name, event.Tool.Error)
+			_, _ = fmt.Fprintf(errOut, "%s %s: %s\n", r.danger("tool failed:"), name, strutil.VisibleControls(event.Tool.Error))
 		case events.EventToolProgress:
-			_, _ = fmt.Fprintf(errOut, "%s %s: %s\n", r.muted("tool progress:"), event.Tool.Name, event.Tool.Progress)
+			_, _ = fmt.Fprintf(errOut, "%s %s: %s\n", r.muted("tool progress:"), name, strutil.VisibleControls(event.Tool.Progress))
 		}
 	}
 	if event.Type == events.EventNotice && event.Notice != nil {

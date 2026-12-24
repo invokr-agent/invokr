@@ -179,11 +179,18 @@ func (s *Session) SendImages(ctx context.Context, message string, images []infer
 	return s.runner.Run(ctx, s.runRequest(message, images))
 }
 
+// AcceptsImages reports whether SendImages would take one.
+func (s *Session) AcceptsImages() bool { return s.runner.providerContext.AcceptsImages() }
+
 func (s *Session) ToolSpecs() []core.ToolSpec {
-	if catalog, ok := s.tools.(interface{ AvailableSpecs() []core.ToolSpec }); ok {
+	return availableSpecs(s.tools, s.sessionID)
+}
+
+func availableSpecs(caller core.ToolCaller, sessionID string) []core.ToolSpec {
+	if catalog, ok := caller.(interface{ AvailableSpecs() []core.ToolSpec }); ok {
 		return catalog.AvailableSpecs()
 	}
-	return s.tools.PromptSpecs(s.sessionID)
+	return caller.PromptSpecs(sessionID)
 }
 
 // ListTools reads the same session state used by the model's tools manager.

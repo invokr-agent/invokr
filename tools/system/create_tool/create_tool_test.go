@@ -1,12 +1,16 @@
 package create_tool
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/invokr-agent/invokr/constants"
+	"github.com/invokr-agent/invokr/platform/events"
 	"github.com/invokr-agent/invokr/tools/core"
 	"github.com/invokr-agent/invokr/tools/system/toolbox"
 )
@@ -41,7 +45,7 @@ func TestInstallStagedToolRollsBackFailedReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 	missingStage := filepath.Join(root, "missing-stage")
-	if err := installStagedTool(missingStage, live, true); err == nil {
+	if _, err := installStagedTool(missingStage, live, true); err == nil {
 		t.Fatal("expected missing staging directory to fail")
 	}
 	data, err := os.ReadFile(filepath.Join(live, "main.py"))
@@ -50,6 +54,36 @@ func TestInstallStagedToolRollsBackFailedReplacement(t *testing.T) {
 	}
 	if string(data) != "old" {
 		t.Fatalf("restored tool content = %q, want old", data)
+	}
+}
+
+type countingDispatcher int
+
+func (d *countingDispatcher) Dispatch(_ context.Context, event events.Event) {
+	if event.Type == events.EventToolboxRefreshRequested {
+		*d++
+	}
+}
+
+func TestCreateNamesOlderCopyAndSucceeds(t *testing.T) {
+	root := t.TempDir()
+	backup := filepath.Join(root, ".demo-staging-1-backup")
+	secrets := filepath.Join(backup, ".secrets.json")
+	if err := errors.Join(os.Mkdir(backup, 0700), os.WriteFile(secrets, []byte("old"), 0600)); err != nil {
+		t.Fatal(err)
+	}
+	var refreshes countingDispatcher
+	deps := core.CallerDeps{Dispatcher: &refreshes}
+	deps.App.Toolbox.Dir = root
+	args := createToolArgs{Name: "demo", Description: "d", Example: "e", PythonSource: "print(1)", Policy: defaultPolicy(core.ToolPolicy{}), Overwrite: true}
+	for want := range 2 {
+		out, err := executeCreateTool(t.Context(), deps, args)
+		if err != nil || !strings.Contains(out, `"notice"`) || !strings.Contains(out, backup) || int(refreshes) != want+1 {
+			t.Fatalf("out = %s, err = %v, refreshes = %d; want success, a refresh and a notice naming %s", out, err, refreshes, backup)
+		}
+		if data, err := os.ReadFile(secrets); err != nil || string(data) != "old" {
+			t.Fatalf("old copy changed: %q, %v", data, err)
+		}
 	}
 }
 

@@ -78,11 +78,16 @@ before the tier is ever consulted.
 In Auto mode, `ask` still auto-approves a sandbox-confined call. A toolbox
 manifest that must not run unattended uses `ask_once` (prompt until a standing
 grant covers the call; blocked in Plan) or `always_ask` (prompt every call; grants ignored).
+While Auto asks before network, it runs a toolbox call without asking only when it is sandboxed, declares neither
+network nor workspace writes, has the policy `auto` or none, is no Go tool or daemon,
+and has no secret (`credentials`, `.secrets.json`, `toolbox.env`, `isolate_env: false`).
+Such a run stays offline even after `/network allow`. With `reads_workspace` it can
+read every file in the project, `.env` included, like `code_interpreter`. Every other toolbox call asks until a standing grant covers it.
 
 ### In the TUI
 
 Pending approvals collect in a boxed queue (`APPROVAL  X of N`):
-`y` yes, `a` always (grants the first two words of the command, e.g. `go test *`; shown only when a safe pattern exists), `n` no, `Y` yes-to-all, `N`/`esc` no-to-all, `v` details.
+`y` yes, `a` always (for 24 hours in this project; grants the first two words of the command, e.g. `go test *`, or exactly the shown JSON arguments of a tool call; the key line shows the pattern; shown only when a safe pattern exists), `n` no, `Y` yes-to-all, `N`/`esc` no-to-all, `v` details.
 Shift+Tab cycles Manual, Auto, and Plan; `/mode` selects one directly and
 `/approvals` is an alias. Auto approves workspace edits, local commits and
 execution whose owner proves confinement. Protected edits, unconfined
@@ -103,6 +108,8 @@ or exited through the TUI. Explicit standing denials still apply.
 ### In `exec`
 
 `exec` is non-interactive, so Manual **auto-denies every approval by default**.
+A run with a refused call exits non-zero, even if the agent answered or the call
+was made by a sub-agent.
 `--mode auto|plan` applies the same session policy as the TUI and denies requests
 that still need interactive approval. Auto publishing needs `--allow-publishing`.
 Mode flags cannot be combined with the following legacy allow flags.
@@ -144,7 +151,7 @@ to `--allow-all`, which is strictly worse.
   with `*`, contain `**`, `..` or shell metacharacters, are not printable
   ASCII, or have fewer than 4 literal characters.
 - Scopes are `session` (memory only, never written to disk), `workspace`, and
-  `global`.
+  `global`. The `a` key grants for the current workspace; `/grants add` is global.
 - `create_tool`, `delegate_task` and `code_interpreter` can never be *granted* — they author or
   delegate new capability rather than performing one bounded action. They can
   still be denied: auto-denying is always safe.
@@ -515,7 +522,7 @@ credential helpers work without ever entering the model's shell. It only ever
 sends the current branch to its own name (`HEAD:refs/heads/<branch>`), to a
 configured remote (the branch's upstream remote, else `origin`; never a URL).
 The approval shows the remote URL and the commits being pushed. An "always"
-grant covers one remote and branch for 24 hours; a `force_with_lease` push is
+grant covers one remote and branch for 24 hours in this project; a `force_with_lease` push is
 never covered by a grant. Pre-push hooks run on the host unless `no_verify` is
 set, and the prompt warns when `core.hooksPath` points inside the workspace,
 where the agent can edit the hook.

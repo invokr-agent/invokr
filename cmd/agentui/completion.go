@@ -14,7 +14,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// maxCompletionItems bounds the popup so it never crowds out the transcript.
+// maxCompletionItems is how many rows show at once, so it never crowds out the transcript.
 const maxCompletionItems = 8
 
 // completion is the `/command` and `@file` popup over the input. It lives in
@@ -116,13 +116,16 @@ func (c *completion) view() string {
 	if !c.active() {
 		return ""
 	}
-	rows := toolcore.MapSlice(c.items, func(item string) []string { return []string{item, commandSummary(item)} })
+	// Whole pages, so the popup keeps its height while the cursor moves.
+	start := min(c.cursor/maxCompletionItems*maxCompletionItems, max(0, len(c.items)-maxCompletionItems))
+	end := min(len(c.items), start+maxCompletionItems)
+	rows := toolcore.MapSlice(c.items[start:end], func(item string) []string { return []string{item, commandSummary(item)} })
 	widths := tuikit.Columns(rows)
 
 	var b strings.Builder
 	for i, row := range rows {
 		style, marker := ui.Invokr.Muted, "  "
-		if i == c.cursor {
+		if start+i == c.cursor {
 			// The selection is the one place the design paints a background:
 			// a foreground shift alone does not read as "this is the row".
 			style, marker = ui.Invokr.Info.Background(ui.Invokr.SelectedBg), ui.Invokr.Info.Render("› ")
@@ -133,7 +136,11 @@ func (c *completion) view() string {
 		}
 		b.WriteString(line + "\n")
 	}
-	b.WriteString(ui.Invokr.Muted.Render(fmt.Sprintf("  ↑/↓ select · tab complete · esc dismiss · %d", len(c.items))))
+	count := fmt.Sprint(len(c.items))
+	if end-start < len(c.items) {
+		count = fmt.Sprintf("%d-%d of %d", start+1, end, len(c.items))
+	}
+	b.WriteString(ui.Invokr.Muted.Render("  ↑/↓ select · tab complete · esc dismiss · " + count))
 	return b.String()
 }
 
@@ -152,18 +159,15 @@ func trailingToken(value string) string {
 	return value[strings.LastIndexAny(value, " \t\n")+1:]
 }
 
-// matchItems returns up to maxCompletionItems candidates containing query,
+// matchItems returns the candidates containing query,
 // case-insensitively, each rendered with the given trigger prefix. ponytail:
 // substring match in source order — no ranking until someone misses one.
 func matchItems(candidates []string, query, trigger string) []string {
 	query = strings.ToLower(query)
 	var out []string
 	for _, candidate := range candidates {
-		if !strings.Contains(strings.ToLower(candidate), query) {
-			continue
-		}
-		if out = append(out, trigger+candidate); len(out) == maxCompletionItems {
-			break
+		if strings.Contains(strings.ToLower(candidate), query) {
+			out = append(out, trigger+candidate)
 		}
 	}
 	return out

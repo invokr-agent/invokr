@@ -33,8 +33,11 @@ func operation(spec core.ToolSpec, call *core.ToolCall) approval.Request {
 			break
 		}
 	}
+	var action string
+	_ = json.Unmarshal(args["op"], &action) // a missing argument leaves action as it is
+	_ = json.Unmarshal(args["action"], &action)
 	return approval.Request{Tool: spec.Name, Tier: spec.Metadata.Policy.Approval, Subject: subject, Paths: paths,
-		Summary: "Run " + spec.Name, Details: string(call.Arguments), ReadOnly: readOnly,
+		Summary: strings.TrimSpace("Run " + spec.Name + " " + action), Details: string(call.Arguments), ReadOnly: readOnly,
 		Writes: caps.WritesWorkspace, Network: caps.Network}
 }
 

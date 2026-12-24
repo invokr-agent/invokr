@@ -3,6 +3,7 @@ package events
 import (
 	"context"
 	"github.com/invokr-agent/invokr/platform/turn"
+	"strings"
 	"testing"
 )
 
@@ -97,5 +98,13 @@ func TestPersistentExecutionSurvivesResetAndPropagatesToParent(t *testing.T) {
 	RecordExecution(childCtx, turn.ExecutionEvidence{Command: "late", ExitCode: new(0)})
 	if child.Snapshot()[0].Command != "" {
 		t.Fatal("late result contaminated new request")
+	}
+}
+
+func TestExecutionEvidenceKeepsOnlyShortArguments(t *testing.T) {
+	var ledger ExecutionLedger
+	ledger.Observe(EventToolStarted, ToolPayload{ID: "a", Name: "edit", Arguments: `{"path":"a.go","content":"` + strings.Repeat("x", 300) + `"}`}, true)
+	if got := ledger.Snapshot()[0].Arguments; got != `{"path":"a.go"}` {
+		t.Fatalf("arguments = %s", got)
 	}
 }

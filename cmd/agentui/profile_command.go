@@ -38,7 +38,29 @@ func renderProfileList(home string) string {
 	if len(names) == 0 {
 		return fmt.Sprintf("no profiles in %s; create <name>.md or <name>.json there", config.ProfilesDir(home))
 	}
-	return "profiles: " + strings.Join(names, ", ") + " — /profile <name> switches model and prompt from the next turn"
+	for i, name := range names {
+		if profile, err := config.LoadProfile(home, name); err == nil && len(restartSettings(profile)) > 0 {
+			names[i] += " (restart)"
+		}
+	}
+	return "profiles: " + strings.Join(names, ", ") + "\n/profile <name> switches model and prompt from the next turn; the other settings of a profile marked (restart) need: invokr --profile <name>"
+}
+
+// restartSettings names what a profile sets and a live session cannot change.
+func restartSettings(profile config.Profile) []string {
+	var names []string
+	for _, setting := range []struct {
+		name string
+		set  bool
+	}{
+		{"provider", profile.Provider != nil}, {"temperature", profile.Temperature != nil},
+		{"tools", profile.Tools != nil && profile.Tools.Allowlist != nil}, {"mode", profile.Mode != nil},
+	} {
+		if setting.set {
+			names = append(names, setting.name)
+		}
+	}
+	return names
 }
 
 // applyProfileToSession applies what a live session can change (model, system
@@ -58,18 +80,7 @@ func applyProfileToSession(session turn.Session, profile config.Profile) string 
 			deferred = append(deferred, "system prompt")
 		}
 	}
-	if profile.Provider != nil {
-		deferred = append(deferred, "provider")
-	}
-	if profile.Temperature != nil {
-		deferred = append(deferred, "temperature")
-	}
-	if profile.Tools != nil && profile.Tools.Allowlist != nil {
-		deferred = append(deferred, "tools")
-	}
-	if profile.Mode != nil {
-		deferred = append(deferred, "mode")
-	}
+	deferred = append(deferred, restartSettings(profile)...)
 	out := "profile " + profile.Name + ": nothing to apply live"
 	if len(applied) > 0 {
 		out = "profile " + profile.Name + ": " + strings.Join(applied, ", ") + " (applies from next turn)"

@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -81,15 +82,18 @@ func installTools(cmd *cobra.Command, app config.AppConfig, term string) error {
 	if len(picked) == 0 {
 		return fmt.Errorf("nothing selected: press space on a tool before enter")
 	}
+	var errs []error
 	for _, i := range picked {
 		approval := found[i].Approval
 		if _, err := runPromptField(huh.NewSelect[string]().Title(found[i].Name+": approval in Auto mode").Options(huh.NewOptions(toolbox.HubApprovals...)...).Value(&approval), &approval); err != nil {
-			return err
+			return errors.Join(append(errs, err)...)
 		}
-		if err := toolbox.InstallHubTool(app, found[i], approval); err != nil {
-			return err
+		notice, err := toolbox.InstallHubTool(app, found[i], approval)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", found[i].Name, err))
+			continue
 		}
-		_, _ = fmt.Fprintln(cmd.OutOrStdout(), "installed", found[i].Name)
+		_, _ = fmt.Fprintln(cmd.OutOrStdout(), "installed", found[i].Name+notice)
 	}
-	return nil
+	return errors.Join(errs...)
 }

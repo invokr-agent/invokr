@@ -42,6 +42,16 @@ func InitDbAtPath(dbPath string) (*sql.DB, error) {
 		return fail(fmt.Errorf("sqlite: set busy_timeout: %w", err))
 	}
 
+	// Taken before the integrity check: quick_check fails with SQLITE_SCHEMA
+	// when another process creates the schema underneath it.
+	if dbPath != ":memory:" {
+		unlock, err := lockMigrationFile(dbPath + ".migrate.lock")
+		if err != nil {
+			return fail(fmt.Errorf("sqlite: migration lock: %w", err))
+		}
+		defer unlock()
+	}
+
 	// A damaged SQLite file can silently return fabricated rows from corrupted
 	// pages; fail fast here instead of serving garbage as memory. quick_check
 	// is also the first read that touches the pages, so it doubles as the
@@ -53,14 +63,6 @@ func InitDbAtPath(dbPath string) (*sql.DB, error) {
 	}
 	if check != "ok" {
 		return fail(fmt.Errorf("sqlite: %s failed integrity check: %s", dbPath, check))
-	}
-
-	if dbPath != ":memory:" {
-		unlock, err := lockMigrationFile(dbPath + ".migrate.lock")
-		if err != nil {
-			return fail(fmt.Errorf("sqlite: migration lock: %w", err))
-		}
-		defer unlock()
 	}
 
 	// WAL lets readers proceed while another process writes. memory.db is

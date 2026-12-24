@@ -72,6 +72,12 @@ func newTUITmux(t *testing.T, home testHome, providerURL string, extraEnv ...str
 	return s
 }
 
+// decide sends a decision key after the quiet the approval panel asks for.
+func (s *tuiTmux) decide(key string) {
+	time.Sleep(1200 * time.Millisecond)
+	s.send(key)
+}
+
 func (s *tuiTmux) send(keys ...string) {
 	s.t.Helper()
 	args := append([]string{"-L", s.socket, "send-keys", "-t", s.session}, keys...)

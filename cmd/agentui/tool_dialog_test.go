@@ -12,7 +12,6 @@ import (
 	"github.com/invokr-agent/invokr/surface/ui"
 	"github.com/invokr-agent/invokr/tools/core"
 	"github.com/invokr-agent/invokr/tools/system/tool_search"
-	"github.com/invokr-agent/invokr/tools/system/toolbox"
 )
 
 type dialogSession struct {
@@ -133,31 +132,12 @@ func TestToolDialogInstallReloadsCustomTools(t *testing.T) {
 	// The install lands while the dialog is open; the live catalog now has it.
 	s.specs = append(s.specs, core.ToolSpec{Name: "units", Metadata: core.ToolMetadata{Source: "toolbox"}})
 	s.listings = append(s.listings, tool_search.Listing{Name: "units"})
-	m.updateToolToggle(toolToggleMsg{name: "units", installed: true})
+	m.updateToolToggle(toolToggleMsg{name: "units", installed: true, output: "units installed; notice"})
+	if got := ansi.Strip(m.overlay.Content()); !strings.Contains(got, "units installed; notice") {
+		t.Fatalf("install message not shown: %q", got)
+	}
 	_, _ = m.updateToolDialogKey(tea.KeyPressMsg{Code: tea.KeyTab})
 	if got := ansi.Strip(m.overlay.Content()); !strings.Contains(got, "[off] units") {
 		t.Fatalf("custom tab after install = %q", got)
-	}
-}
-
-// The hub listing lands after openToolSuggestion wrote its hint, so the load
-// keeps that hint while a suggestion is pending; esc drops the suggestion.
-func TestToolDialogHubLoadKeepsSuggestionHint(t *testing.T) {
-	s := &dialogSession{
-		liveCommandSession: liveCommandSession{specs: []core.ToolSpec{{Name: "read", Description: "Read files."}}},
-		listings:           []tool_search.Listing{{Name: "read", Enabled: true, Protected: true}},
-	}
-	m := newModel(context.Background(), s, nil, nil, nil, false, nil, nil)
-	m.width, m.height = 100, 30
-	_, _ = m.runCommand("/tools")
-	m.toolDialog.tab, m.toolDialog.suggest = 2, "units"
-	m.toolDialog.feedback = "enter installs units"
-	m.updateToolToggle(toolToggleMsg{hub: []toolbox.HubTool{{Name: "other"}, {Name: "units"}}, hubLoaded: true})
-	if m.toolDialog.feedback != "enter installs units" || m.toolDialog.hub[0].Name != "units" {
-		t.Fatalf("hub load kept feedback %q, hub = %+v", m.toolDialog.feedback, m.toolDialog.hub)
-	}
-	_, _ = m.updateToolDialogKey(tea.KeyPressMsg{Code: tea.KeyEscape})
-	if m.toolDialog.suggest != "" {
-		t.Fatalf("esc left suggest = %q", m.toolDialog.suggest)
 	}
 }

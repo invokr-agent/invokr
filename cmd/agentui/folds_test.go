@@ -95,13 +95,13 @@ func TestFocusNavigationMovesBetweenBlocks(t *testing.T) {
 	if m.focusMsg != 2 {
 		t.Fatalf("focus starts at %d, want the last block (2)", m.focusMsg)
 	}
-	m.updateFocusKey(testKey('k'))
+	m.updateFocusKey(testKey(tea.KeyUp))
 	if m.focusMsg != 0 {
-		t.Fatalf("k moved focus to %d, want 0 (skipping the assistant turn)", m.focusMsg)
+		t.Fatalf("up moved focus to %d, want 0 (skipping the assistant turn)", m.focusMsg)
 	}
-	m.updateFocusKey(testKey('j'))
+	m.updateFocusKey(testKey(tea.KeyDown))
 	if m.focusMsg != 2 {
-		t.Fatalf("j moved focus to %d, want 2", m.focusMsg)
+		t.Fatalf("down moved focus to %d, want 2", m.focusMsg)
 	}
 }
 
@@ -197,5 +197,17 @@ func TestResponseHistoryDoesNotInventVerification(t *testing.T) {
 				t.Fatal("invented history for legacy response")
 			}
 		})
+	}
+}
+
+func TestTypingWhileBrowsingGoesToThePrompt(t *testing.T) {
+	m := newTestModelWithHiddenLogs()
+	settleShell(&m.chatLog, "f1", manyLines(12))
+	m.updateKey(testModifiedKey('x', tea.ModAlt)) //nolint:errcheck
+	for _, r := range "jk hi" {
+		m.updateKey(testTextKey(string(r))) //nolint:errcheck
+	}
+	if m.input.Value() != "jk hi" || m.focusMode {
+		t.Fatalf("prompt = %q, browsing = %v", m.input.Value(), m.focusMode)
 	}
 }

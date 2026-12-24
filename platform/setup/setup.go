@@ -91,17 +91,17 @@ func PathsFor(homeDir string) Paths {
 
 func Ensure() (Result, error) { return EnsureAt(config.DefaultConfigDir()) }
 
-// EnsureFirstRun runs the setup questionnaire when the Invokr home does not
-// exist yet and the session is interactive, so a fresh install is configured
-// instead of silently getting defaults. Anything else (home already there,
-// piped or scripted input) falls back to Ensure.
+// EnsureFirstRun runs the setup questionnaire when there is no config file yet
+// and the session is interactive, so a fresh install is configured instead of
+// silently getting defaults. Anything else (config already there, piped or
+// scripted input) falls back to Ensure.
 func EnsureFirstRun(in io.Reader, out io.Writer) (Result, error) {
 	homeDir := config.DefaultConfigDir()
-	exists, err := fsutil.Exists(homeDir)
+	exists, err := fsutil.Exists(PathsFor(homeDir).ConfigPath) // a home folder alone is not a setup
 	if err != nil {
 		return Result{}, err
 	}
-	if exists || !fsutil.IsTerminal(in) {
+	if exists || !isTerminal(in) {
 		if !exists {
 			_, _ = fmt.Fprintln(os.Stderr, "no config yet; run `invokr setup`")
 		}
@@ -110,6 +110,9 @@ func EnsureFirstRun(in io.Reader, out io.Writer) (Result, error) {
 	result, err := RunQuestionnaire(in, out)
 	return result.Result, err
 }
+
+// isTerminal is replaced by tests, which have no terminal.
+var isTerminal = fsutil.IsTerminal
 
 func EnsureAt(homeDir string) (Result, error) { return ensureWith(homeDir, ensureDefaultConfig, false) }
 
@@ -224,8 +227,6 @@ func soleRouterProfile(profiles map[string]config.RouterProfileConfig) string {
 	return ""
 }
 
-// wantsAccessible reports whether the questionnaire should use huh's
-// accessible mode.
 func wantsAccessible(in io.Reader) bool { return accessibleMode(fsutil.IsTerminal(in)) }
 
 // accessibleMode decides the mode from whether input is a terminal: anything

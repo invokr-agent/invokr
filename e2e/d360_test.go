@@ -45,12 +45,13 @@ func TestD360_StandingDenialShortCircuitsApproval(t *testing.T) {
 		)
 		defer provider.Close()
 		result := runExec(t, home, provider.URL(), "create a branch", "--allow", "execute_write_command")
-		if result.Err != nil {
+		got := parseLedger(t, result.Stdout)
+		if result.ExitCode != len(got.failures()) { // a denied call fails the run
 			t.Fatalf("exec failed: %v\nstderr: %s", result.Err, result.Stderr)
 		}
 		provider.AssertClean(t)
 		provider.AssertExhausted(t)
-		return parseLedger(t, result.Stdout)
+		return got
 	}
 
 	home := newHome(t, "")

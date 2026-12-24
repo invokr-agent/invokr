@@ -62,8 +62,9 @@ The new session uses startup model/reasoning settings; saved UI preferences rema
 ## Approval queue panel
 
 While `approvalQueue.Len() > 0`, key handling switches to the queue: `↑/↓/j/k`
-select, `v` expands details (scrollable, 12 lines), `a`/`d` decide one,
-`A`/`D`/esc decide all. Input submission is blocked until the queue empties.
+select, and the decision keys are
+`y` yes, `a` always, `n` no, `v` details, `Y` yes all, `N`/`esc` no all.
+Details scroll, 12 lines at a time. Input submission is blocked until the queue empties.
 Decisions append status lines to the chat. If an approval arrives while Logs is
 active, the Chat tab gains a `•`; approval actions remain disabled until Tab
 returns to Chat, where the visible queue locks view switching until resolved.

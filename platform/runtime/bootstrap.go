@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -465,7 +466,10 @@ func newStandingGrants(ctx context.Context, app config.AppConfig, session turn.I
 		return nil
 	}
 	store := approval.NewStore(app.Approvals.GrantsFile)
-	store.SetWorkspace(app.Workspace.Root)
+	// Absolute: a grant for the root "." would match in every project.
+	if root, err := filepath.Abs(app.Workspace.Root); err == nil {
+		store.SetWorkspace(root)
+	}
 	// The exclusion list is static (approval.alwaysExcluded): tools that author
 	// or delegate new capability, plus the sandboxed code runner. It is not
 	// derived from tool capabilities — that made `shell`, the one tool standing

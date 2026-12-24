@@ -99,3 +99,18 @@ func TestCompletionViewHighlightsCursor(t *testing.T) {
 		t.Fatalf("view should count the suggestions: %q", view)
 	}
 }
+
+func TestSlashMenuReachesEveryCommand(t *testing.T) {
+	c := completion{filesLoaded: true}
+	c.refresh("/")
+	if len(c.items) != len(commandRegistry) {
+		t.Fatalf("menu holds %d of %d commands", len(c.items), len(commandRegistry))
+	}
+	for i, item := range c.items {
+		view := ansi.Strip(c.view())
+		if !strings.Contains(view, "› "+item) || strings.Count(view, "\n") != maxCompletionItems {
+			t.Fatalf("command %d (%s) is not on its page:\n%s", i, item, view)
+		}
+		c.move(1)
+	}
+}

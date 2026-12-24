@@ -37,15 +37,14 @@ type toolDialog struct {
 	// Install tab: hub listing, fetched on first visit, and per-tool approval overrides.
 	hub       []toolbox.HubTool
 	approvals map[string]string
-	// suggest is a hub tool the dialog was opened to offer; it is listed first.
-	suggest string
 }
 
 type toolToggleMsg struct {
 	name    string
 	enabled bool
 	err     error
-	// hubLoaded carries an Install-tab listing; installed reports an install of name.
+	// hubLoaded carries an Install-tab listing; installed reports an install of name, output its message.
+	output               string
 	hub                  []toolbox.HubTool
 	hubLoaded, installed bool
 }
@@ -200,7 +199,7 @@ func (m *model) updateToolDialogKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	switch msg.String() {
 	case "esc":
 		m.overlay.Close()
-		d.open, d.suggest = false, ""
+		d.open = false
 	case "up", "down":
 		d.list.Update(msg)
 		d.feedback = ""
@@ -298,8 +297,8 @@ func (m *model) installSelectedTool() tea.Cmd {
 	m.renderToolDialog()
 	name, approval := d.hub[i].Name, d.approval(d.hub[i])
 	return func() tea.Msg {
-		_, err := m.commands.Execute(m.ctx, "toolbox", []string{"install", name, approval})
-		return toolToggleMsg{name: name, installed: true, err: err}
+		output, err := m.commands.Execute(m.ctx, "toolbox", []string{"install", name, approval})
+		return toolToggleMsg{name: name, installed: true, output: output, err: err}
 	}
 }
 
@@ -308,20 +307,13 @@ func (m *model) updateToolToggle(msg toolToggleMsg) {
 	d.saving = false
 	switch {
 	case msg.hubLoaded && msg.err == nil:
-		// A dialog opened to offer a tool keeps its hint until the user leaves the tab.
-		if d.suggest == "" {
-			d.feedback = ""
-		}
-		d.hub = append([]toolbox.HubTool{}, msg.hub...)
-		if i := slices.IndexFunc(d.hub, func(t toolbox.HubTool) bool { return t.Name == d.suggest }); i > 0 {
-			d.hub = slices.Insert(slices.Delete(d.hub, i, i+1), 0, msg.hub[i])
-		}
+		d.feedback, d.hub = "", append([]toolbox.HubTool{}, msg.hub...)
 	case msg.installed && msg.err == nil:
 		for i := range d.hub {
 			d.hub[i].Installed = d.hub[i].Installed || d.hub[i].Name == msg.name
 		}
 		m.reloadToolEntries()
-		d.feedback = msg.name + " installed — now under Custom tools"
+		d.feedback = "now under Custom tools: " + msg.output
 	case msg.err != nil:
 		d.feedback = "error: " + msg.err.Error()
 	default:

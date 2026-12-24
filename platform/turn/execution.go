@@ -17,6 +17,7 @@ type ExecutionEvidence struct {
 	Turn       int    `json:"turn"`
 	Tool       string `json:"tool"`
 	Command    string `json:"command,omitempty"`
+	Arguments  string `json:"arguments,omitempty"` // the short ones, so a resumed session can name the call
 	Cwd        string `json:"cwd,omitempty"`
 	Outcome    string `json:"outcome"`
 	Code       string `json:"code,omitempty"`

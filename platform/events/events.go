@@ -91,7 +91,6 @@ type SystemPromptPayload struct {
 	NativeSchemaChars int `json:"native_schema_chars,omitempty"`
 }
 
-// PromptSectionSize names one system-prompt section and its rendered size.
 type PromptSectionSize struct {
 	Name  string `json:"name"`
 	Chars int    `json:"chars"`
@@ -188,6 +187,10 @@ type Bus interface {
 // StreamRetryNotice is the notice the gateway sends when a reply stream was
 // cut short and the turn is re-issued; the TUI drops the partial reply on it.
 const StreamRetryNotice = "stream cut short; re-issuing the turn"
+
+// LengthLimitNotice opens every notice about a reply that hit the output limit
+// and is asked for again; the TUI drops the partial reply on it.
+const LengthLimitNotice = "output limit reached"
 
 // Notice dispatches a notice event carrying text, stamped with the current
 // time and the given session identifiers. It is a no-op when d is nil.

@@ -47,7 +47,7 @@ func NewApprovalQueue(ctx context.Context, broker *Broker) *ApprovalQueue {
 	return q
 }
 
-// enqueue appends a pending request, or denies it if the queue is already
+// enqueue adds a pending request in the model's call order, or denies it if the queue is already
 // closed — dropping it would leave the requester blocked in RequestApproval
 // forever.
 func (q *ApprovalQueue) enqueue(p Pending) {
@@ -58,7 +58,11 @@ func (q *ApprovalQueue) enqueue(p Pending) {
 	q.mu.Lock()
 	closed := q.closed
 	if !closed {
-		q.items = append(q.items, QueueItem{Pending: p})
+		at := len(q.items)
+		for p.Order != 0 && at > 0 && q.items[at-1].Pending.Order > p.Order {
+			at--
+		}
+		q.items = slices.Insert(q.items, at, QueueItem{Pending: p})
 		if q.installed != nil {
 			q.installed(p.ID, p.Request)
 		}
