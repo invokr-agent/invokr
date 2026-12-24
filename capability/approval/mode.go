@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/invokr-agent/invokr/constants"
 	"github.com/invokr-agent/invokr/platform/events"
@@ -189,6 +190,20 @@ type pinnedKey struct{}
 func Pin(ctx context.Context) context.Context { return context.WithValue(ctx, pinnedKey{}, true) }
 
 func Pinned(ctx context.Context) bool { return ctx.Value(pinnedKey{}) != nil }
+
+type (
+	modelCallKey struct{}
+	modelCall    struct {
+		id          string
+		order, step int64
+	}
+)
+
+// WithCall names the model's tool call behind the requests raised under ctx.
+// Calls run in parallel, so the queue sorts by order, not by arrival.
+func WithCall(ctx context.Context, id string, batch time.Time, index int) context.Context {
+	return context.WithValue(ctx, modelCallKey{}, modelCall{id: id, order: batch.UnixNano() + int64(index), step: batch.UnixNano()})
+}
 
 func (p *Policy) Begin(ctx context.Context, req Request, approvers ...Approver) (context.Context, func()) {
 	p.mu.Lock()

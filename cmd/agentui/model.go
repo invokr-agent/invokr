@@ -176,6 +176,7 @@ func newModelWithCommands(ctx context.Context, session turn.Session, commands Co
 		toolEvents:    toolEvents,
 		toolSuggested: map[string]bool{},
 		approvalQueue: approvalQueue,
+		approvals:     approvalPanel{now: time.Now},
 		commands:      commands,
 		policy:        approval.NewPolicy(approval.Manual, false),
 		chatLog:       newChatLog(progressModeFromEnv()),
@@ -405,6 +406,7 @@ func (m *model) updateReadlineKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool
 }
 
 func (m *model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	m.approvals.Press(msg, m.decides(msg))
 	if key.Matches(msg, m.keys.Quit) {
 		m.selection.Clear()
 		return m.handleInterrupt()
@@ -540,35 +542,51 @@ func (m *model) updatePendingQueueKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, 
 		m.syncChatViewport(true)
 		return m, nil, true
 	}
+	if !m.approvals.settled && m.decides(msg) {
+		return m, nil, true
+	}
 	return m.updateQueueKey(msg)
+}
+
+func (m *model) decides(msg tea.KeyPressMsg) bool {
+	return m.pendingApprovals() > 0 && key.Matches(msg, m.keys.ApproveItem, m.keys.AlwaysAllow, m.keys.ApproveAll, m.keys.DenyItem, m.keys.DenyAll)
 }
 
 // updateQueueKey handles the approval queue's own keys, reporting whether it
 // consumed the keypress. An unconsumed key falls through to the normal input
 // handling in updateKey.
 func (m *model) updateQueueKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
-	if m.approvals.expanded && m.updateApprovalDetailKey(msg) {
+	items := m.approvalQueue.Snapshot()
+	shown, ok := m.approvals.Shown(items)
+	drawn := m.approvals.drawn // before the redraw in updateChatViewportKey
+	if ok && m.updateApprovalDetailKey(msg, shown) {
 		m.syncChatViewport(true)
 		return m, nil, true
 	}
 	if m.updateChatViewportKey(msg) {
 		return m, nil, true
 	}
+	if !ok || m.userScrolled { // not in view, or decided elsewhere: the key only brings the panel into view
+		m.userScrolled = false
+		m.approvals.wait(textSettle)
+		m.syncChatViewport(true)
+		return m, nil, true
+	}
 	switch {
 	case key.Matches(msg, m.keys.QueueUp):
-		m.approvals.Up()
+		m.approvals.Move(-1, items)
 	case key.Matches(msg, m.keys.QueueDown):
-		m.approvals.Down(m.approvalQueue.Len())
+		m.approvals.Move(1, items)
 	case key.Matches(msg, m.keys.ExpandItem):
 		m.approvals.Toggle()
 	case key.Matches(msg, m.keys.ApproveItem, m.keys.DenyItem):
-		updated, cmd := m.decideSelectedItem(key.Matches(msg, m.keys.ApproveItem))
+		updated, cmd := m.decideItem(shown, key.Matches(msg, m.keys.ApproveItem))
 		return updated, cmd, true
 	case key.Matches(msg, m.keys.AlwaysAllow):
-		updated, cmd := m.alwaysAllowSelected()
+		updated, cmd := m.alwaysAllow(shown)
 		return updated, cmd, true
 	case key.Matches(msg, m.keys.ApproveAll, m.keys.DenyAll):
-		updated, cmd := m.decideAll(key.Matches(msg, m.keys.ApproveAll))
+		updated, cmd := m.decideAll(drawn, key.Matches(msg, m.keys.ApproveAll))
 		return updated, cmd, true
 	default:
 		// The locked input box owns nothing, so the queue claims the rest of
@@ -580,13 +598,11 @@ func (m *model) updateQueueKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
 	return m, nil, true
 }
 
-func (m *model) updateApprovalDetailKey(msg tea.KeyPressMsg) bool {
-	items := m.approvalQueue.Snapshot()
-	if m.approvals.cursor >= len(items) {
-		return false
-	}
-	total := len(approvalDetailLines(items[m.approvals.cursor].Pending.Request, m.mainWidth()-6)) // inside the panel box
+func (m *model) updateApprovalDetailKey(msg tea.KeyPressMsg, req approval.Request) bool {
+	total := len(approvalDetailLines(req, m.mainWidth()-6)) // inside the panel box
 	switch {
+	case !m.approvals.expanded:
+		return false
 	case key.Matches(msg, m.keys.PageUp):
 		m.approvals.Scroll(-m.approvals.rows, total)
 	case key.Matches(msg, m.keys.PageDn):
@@ -601,23 +617,16 @@ func (m *model) updateApprovalDetailKey(msg tea.KeyPressMsg) bool {
 	return true
 }
 
-func (m *model) decideSelectedItem(approved bool) (tea.Model, tea.Cmd) {
-	if m.approvalQueue == nil {
-		return m, nil
-	}
-	items := m.approvalQueue.Snapshot()
-	if len(items) == 0 || m.approvals.cursor >= len(items) {
-		return m, nil
-	}
-	item := items[m.approvals.cursor]
-	decision, text := decisionOf(approved, "approval granted: "+item.Pending.Tool, "approval denied: "+item.Pending.Tool)
-	m.approvalQueue.Decide(item.Pending.ID, decision)
+func (m *model) decideItem(req approval.Request, approved bool) (tea.Model, tea.Cmd) {
+	decision, text := decisionOf(approved, "approval granted: "+req.Tool, "approval denied: "+req.Tool)
+	m.approvalQueue.Decide(req.ID, decision)
+	m.approvals.answered = true
 	m.approvals.Collapse()
 	var diff *approval.FileDiff
 	if approved {
-		diff = item.Pending.Diff
+		diff = req.Diff
 	}
-	m.chatLog.insertAboveRunning(item.Pending.Tool, message{role: "tool", text: text}, diff)
+	m.chatLog.insertAboveRunning(req.Tool, message{role: "tool", text: text}, diff)
 	m.clampQueueCursor()
 	m.syncChatViewport(true)
 	return m, nil
@@ -627,16 +636,13 @@ func (m *model) decideSelectedItem(approved bool) (tea.Model, tea.Cmd) {
 // day covers a working session without becoming an invisible permanent policy.
 const standingGrantHours = 24
 
-// alwaysAllowSelected records a standing grant for the request under the
-// cursor and approves it, so "a" is one keystroke rather than y-then-/grants.
-func (m *model) alwaysAllowSelected() (tea.Model, tea.Cmd) {
-	items := m.approvalQueue.Snapshot()
-	if m.grants == nil || len(items) == 0 || m.approvals.cursor >= len(items) {
+// alwaysAllow records a standing grant for the request and approves it, so "a" is one keystroke rather than y-then-/grants.
+func (m *model) alwaysAllow(req approval.Request) (tea.Model, tea.Cmd) {
+	if m.grants == nil {
 		m.chatLog.Append(message{role: "tool", text: "standing grants are disabled"})
 		m.syncChatViewport(true)
 		return m, nil
 	}
-	req := items[m.approvals.cursor].Pending.Request
 	pattern, err := grantPattern(req)
 	if err == nil {
 		_, err = m.grants.Add(approval.Grant{Tool: req.Tool, Tier: req.Tier, ArgPattern: pattern, Scope: approval.ScopeWorkspace,
@@ -648,7 +654,7 @@ func (m *model) alwaysAllowSelected() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.chatLog.Append(message{role: "tool", text: fmt.Sprintf("always allowing %s %q for %dh in this project (/grants to revoke)", req.Tool, pattern, standingGrantHours)})
-	return m.decideSelectedItem(true)
+	return m.decideItem(req, true)
 }
 
 // grantPattern is the pattern "a" would grant, derived from the Subject (the
@@ -681,13 +687,14 @@ func grantPattern(req approval.Request) (string, error) {
 	return pattern, nil
 }
 
-func (m *model) decideAll(approved bool) (tea.Model, tea.Cmd) {
-	n := m.pendingApprovals()
-	if n == 0 {
-		return m, nil
-	}
+// decideAll answers the requests that were in the panel, not one that is queued
+// but was never drawn.
+func (m *model) decideAll(drawn []string, approved bool) (tea.Model, tea.Cmd) {
+	n := len(drawn)
 	decision, text := decisionOf(approved, fmt.Sprintf("approved all %d pending requests", n), fmt.Sprintf("denied all %d pending requests", n))
-	m.approvalQueue.DecideAll(decision)
+	for _, id := range drawn {
+		m.approvalQueue.Decide(id, decision)
+	}
 	m.chatLog.Append(message{role: "tool", text: text})
 	m.approvals.Reset()
 	m.syncChatViewport(true)
@@ -1170,9 +1177,10 @@ func (m *model) chatTail() string {
 	}
 	if m.approvalQueue != nil {
 		if items := m.approvalQueue.Snapshot(); len(items) > 0 {
+			m.approvals.Show(items)
 			b.WriteString(m.approvalPanelView(items) + "\n")
 			if m.input.Value() != "" {
-				b.WriteString("  " + ui.Invokr.Muted.Render("input has text: decision keys are off until it is sent or cleared (ctrl+u)") + "\n")
+				b.WriteString("  " + ui.Invokr.Muted.Render("your text is kept and comes back after this answer") + "\n")
 			}
 			b.WriteString("\n")
 		}

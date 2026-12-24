@@ -2,9 +2,12 @@ package agentui
 
 import (
 	"context"
+	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"charm.land/bubbles/v2/help"
 	tea "charm.land/bubbletea/v2"
@@ -62,5 +65,209 @@ func TestLongPatchApprovalCountsTheFilesItLeavesOut(t *testing.T) {
 		if rows := strings.Count(panel, "\n"); rows > 20 || !strings.Contains(panel, "deletes 1 of 2") || !strings.Contains(panel, "n no") {
 			t.Fatalf("width %d, %d rows:\n%s", width, rows, panel)
 		}
+	}
+}
+
+// Call 3 is on screen when call 1 is queued before it: a key answers call 3.
+func TestDecisionKeyAnswersTheShownRequest(t *testing.T) {
+	for _, tc := range []struct {
+		key      string
+		redrawn  bool
+		approved bool
+		grants   int
+	}{{"y", false, true, 0}, {"y", true, true, 0}, {"a", false, true, 1}, {"a", true, true, 1}, {"n", false, false, 0}, {"n", true, false, 0}} {
+		ctx, cancel := context.WithCancel(context.Background())
+		broker := approval.NewBroker()
+		m := newTestModelWithQueue(ctx, broker)
+		m.grants = approval.NewStore(filepath.Join(t.TempDir(), "grants.json"))
+		m.grants.SetWorkspace("/repo/a")
+		batch, third := time.Now(), make(chan error, 1)
+		go func() {
+			_, err := broker.RequestApproval(approval.WithCall(ctx, "call-3", batch, 2), approval.Request{Tool: "shell", Tier: "code_execution", Subject: "git clean -fd"})
+			third <- err
+		}()
+		waitForQueueLen(t, m.approvalQueue, 1)
+		m.View()
+		m.updateKey(testTextKey("x")) //nolint:errcheck // a key keeps the panel on call 3
+		go func() {
+			_, _ = broker.RequestApproval(approval.WithCall(ctx, "call-1", batch, 0), approval.Request{Tool: "shell", Tier: "code_execution", Subject: "make install"})
+		}()
+		waitForQueueLen(t, m.approvalQueue, 2)
+		if tc.redrawn {
+			m.View()
+		}
+		m.approvals.quietUntil = time.Time{} // settled
+		m.updateKey(testTextKey(tc.key))     //nolint:errcheck
+		left, grants := m.approvalQueue.Snapshot(), m.grants.List()
+		if len(left) != 1 || left[0].Pending.CallID != "call-1" || (<-third == nil) != tc.approved {
+			t.Fatalf("%+v: the key did not answer the shown request, left: %+v", tc, left)
+		}
+		if len(grants) != tc.grants || tc.grants == 1 && grants[0].ArgPattern != "git clean *" {
+			t.Fatalf("%+v: grants = %+v", tc, grants)
+		}
+		cancel()
+	}
+}
+
+func TestDecisionKeyIgnoresARequestThatWasNotDrawn(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	broker := approval.NewBroker()
+	m := newTestModelWithQueue(ctx, broker)
+	ask := func() { _, _ = broker.RequestApproval(ctx, approval.Request{Tool: "shell"}) }
+	go ask()
+	waitForQueueLen(t, m.approvalQueue, 1)
+	m.View()
+	m.approvalQueue.Decide(m.approvals.selected, approval.Decision{}) // answered elsewhere
+	go ask()
+	waitForQueueLen(t, m.approvalQueue, 1)
+	m.updateKey(testTextKey("y")) //nolint:errcheck
+	if m.approvalQueue.Len() != 1 {
+		t.Fatal("the key answered a request that was never on screen")
+	}
+}
+
+// Only a key after some quiet decides: running text and a key meant for what
+// stood there before do not.
+func TestDecisionKeysNeedQuiet(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	broker := approval.NewBroker()
+	m := newTestModelWithQueue(ctx, broker)
+	m.grants = approval.NewStore(filepath.Join(t.TempDir(), "grants.json"))
+	m.grants.SetWorkspace("/repo/a")
+	clock := time.Now()
+	m.approvals.now = func() time.Time { return clock }
+	ask := func(want int) {
+		go func() { _, _ = broker.RequestApproval(ctx, approval.Request{Tool: "shell", Subject: "git clean -fd"}) }()
+		waitForQueueLen(t, m.approvalQueue, want)
+	}
+	pace := 120 * time.Millisecond
+	press := func(keys string, left int) {
+		t.Helper()
+		for _, r := range keys {
+			clock = clock.Add(pace)
+			m.updateKey(testTextKey(string(r))) //nolint:errcheck
+			m.View()
+		}
+		if got := m.approvalQueue.Len(); got != left {
+			t.Fatalf("%d requests left after %q, want %d", got, keys, left)
+		}
+	}
+	quiet := func() { clock = clock.Add(textSettle) }
+
+	press("p3 one", 0)
+	m.updateKey(testKey(tea.KeyEnter)) //nolint:errcheck
+	m.input.SetValue("draft")
+	ask(1)
+	m.View()
+	for _, pace = range []time.Duration{400 * time.Millisecond, 120 * time.Millisecond} {
+		for _, text := range []string{"yes please", "any", "banana", "Yes, No"} {
+			press(text, 1)
+		}
+	}
+	if m.input.Value() != "draft" || len(m.grants.List()) != 0 {
+		t.Fatalf("input = %q, grants = %+v", m.input.Value(), m.grants.List())
+	}
+	ask(2)
+	quiet()
+	m.View()
+	press("y", 2) // the panel has just changed
+	quiet()
+	press("yy", 1)
+	quiet()
+	press("n", 0)
+	ask(1)
+	ask(2)
+	ask(3)
+	m.View()
+	quiet()
+	pace = 400 * time.Millisecond
+	press("yyy", 0) // one answer after the other needs no long wait
+
+	ask(1)
+	ask(2)
+	m.View()
+	quiet()
+	ask(3)
+	press("Y", 1) // the third was not drawn
+}
+
+// Calls arrive in any order; the panel starts with the first of the step.
+func TestPanelStartsWithTheFirstCallOfAStep(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	broker := approval.NewBroker()
+	m := newTestModelWithQueue(ctx, broker)
+	batch, answered := time.Now(), make(chan string, 3)
+	for n, call := range []int{3, 1, 2} {
+		go func() {
+			id := fmt.Sprint(call)
+			_, _ = broker.RequestApproval(approval.WithCall(ctx, id, batch, call), approval.Request{Tool: "shell"})
+			answered <- id
+		}()
+		waitForQueueLen(t, m.approvalQueue, n+1)
+		m.View()
+	}
+	for _, want := range []string{"1", "2", "3"} {
+		settlePanel(m)
+		m.updateKey(testTextKey("y")) //nolint:errcheck
+		if got := <-answered; got != want {
+			t.Fatalf("y answered call %s, want %s", got, want)
+		}
+	}
+}
+
+// A panel that moved by itself, or is scrolled out of view, was not read yet.
+func TestDecisionKeyWaitsForAPanelTheUserHasSeen(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	broker := approval.NewBroker()
+	m := newTestModelWithQueue(ctx, broker)
+	clock := time.Now()
+	batch := clock
+	m.approvals.now = func() time.Time { return clock }
+	ask := func(call, want int) {
+		go func() {
+			_, _ = broker.RequestApproval(approval.WithCall(ctx, fmt.Sprint(call), batch, call), approval.Request{Tool: "shell"})
+		}()
+		waitForQueueLen(t, m.approvalQueue, want)
+		m.View()
+	}
+	press := func(after time.Duration, left int) {
+		t.Helper()
+		clock = clock.Add(after)
+		m.updateKey(testTextKey("y")) //nolint:errcheck
+		if got := m.approvalQueue.Len(); got != left {
+			t.Fatalf("%d requests left, want %d", got, left)
+		}
+	}
+	ask(2, 1)
+	clock = clock.Add(2 * time.Second)
+	ask(1, 2) // takes the place of call 2
+	press(400*time.Millisecond, 2)
+	press(textSettle, 1)
+	press(400*time.Millisecond, 0)
+
+	for range 60 {
+		m.chatLog.Append(message{role: "tool", text: "line"})
+	}
+	m.syncChatViewport(true)
+	m.updateKey(testKey(tea.KeyPgUp)) //nolint:errcheck
+	if !m.userScrolled {
+		t.Fatal("the chat did not scroll up")
+	}
+	ask(3, 1)
+	press(1200*time.Millisecond, 1)
+	if m.userScrolled {
+		t.Fatal("the key did not bring the panel into view")
+	}
+	press(textSettle, 0)
+}
+
+func TestApprovalDetailsNameTheCommandOnce(t *testing.T) {
+	req := approval.Request{Tool: "shell", Subject: "touch a", Summary: "Run touch a", Reason: "touch is a write command", Details: "Command: touch a"}
+	if got := strings.Join(approvalDetailLines(req, 100), "\n"); strings.Count(got, "touch a") != 1 || !strings.Contains(got, req.Reason) {
+		t.Fatalf("details repeat the command or lose the reason:\n%s", got)
 	}
 }

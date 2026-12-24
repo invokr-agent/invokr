@@ -201,6 +201,9 @@ func renderResponseFooter(meta responseMeta, width int) string {
 func renderToolBlock(m message, spinnerFrame string, width int) string {
 	preview := primaryArg(m.toolName, m.toolArgs)
 	if m.toolStatus == toolRunning {
+		if m.waiting {
+			return renderToolLineWidth(spinnerFrame, m.toolName, preview, "waiting for your answer", toolRunning, width)
+		}
 		elapsed := "running " + formatDuration(time.Since(m.toolStartedAt)) + " · esc stop"
 		if m.toolProgressLine != "" {
 			elapsed = m.toolProgressLine + " · " + elapsed
@@ -463,7 +466,8 @@ func renderApprovalQueuePanel(items []approval.QueueItem, cursor int, expanded b
 	}
 	bindings = append(bindings, keys.DenyItem, keys.ExpandItem)
 	if len(items) > 1 {
-		bindings = append(bindings, keys.ApproveAll, keys.DenyAll)
+		move := key.NewBinding(key.WithKeys("up", "down"), key.WithHelp("↑↓", "choose"))
+		bindings = append(bindings, move, keys.ApproveAll, keys.DenyAll)
 	}
 	if expanded {
 		bindings = append(bindings, keys.PageUp, keys.PageDn)

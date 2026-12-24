@@ -38,6 +38,7 @@ type message struct {
 	toolID, toolName, toolArgs string
 	toolStatus                 toolStatus
 	restored                   bool // rebuilt from a saved session on resume
+	waiting                    bool // its approval is in the queue
 	// toolProgressLine is the latest incremental status a running tool
 	// reported (EventToolProgress); shown beside the live elapsed.
 	toolProgressLine    string

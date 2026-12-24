@@ -1,5 +1,22 @@
 package agentui
 
+import (
+	"slices"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/invokr-agent/invokr/capability/approval"
+)
+
+// A decision key needs quiet before it: panelSettle after a change of the panel
+// or a key, textSettle after text and after the panel moved to another request
+// by itself.
+const (
+	panelSettle = 300 * time.Millisecond
+	textSettle  = time.Second
+)
+
 // approvalPanel holds the batch-approval-queue paging state: which item is
 // selected and whether its details are expanded. It has no knowledge of the
 // queue itself — callers pass the current queue length in.
@@ -8,18 +25,80 @@ type approvalPanel struct {
 	expanded     bool
 	detailOffset int
 	rows         int // of details that fit, set when the panel is drawn
+	// selected is the ID of the request on screen, the only one a decision key
+	// may answer. Empty until one has been drawn.
+	selected   string
+	drawn      []string  // the IDs of all requests in the panel
+	quietUntil time.Time // when the next decision key counts
+	settled    bool      // the key being handled came after enough quiet
+	keyed      bool      // a key was pressed since selected appeared
+	answered   bool      // the user decided selected, so the next one is expected
+	now        func() time.Time
 }
 
-func (p *approvalPanel) Up() {
-	if p.cursor > 0 {
-		p.cursor--
+// Press notes a key press of any kind. A decision key that comes too early is
+// part of a text.
+func (p *approvalPanel) Press(msg tea.KeyPressMsg, decision bool) {
+	text := msg.Text != "" || msg.Code == tea.KeyEnter
+	p.settled, p.keyed = !p.now().Before(p.quietUntil), true
+	if text && (!decision || !p.settled) {
+		p.wait(textSettle)
+	}
+	p.wait(panelSettle)
+}
+
+func (p *approvalPanel) wait(quiet time.Duration) {
+	if until := p.now().Add(quiet); until.After(p.quietUntil) {
+		p.quietUntil = until
+	}
+}
+
+// Show picks the request to draw: the one on screen for as long as it is
+// queued, then the one that took its place. Until a key is pressed it gives way
+// to an earlier call of the same step that arrives after it.
+func (p *approvalPanel) Show(items []approval.QueueItem) {
+	ids := make([]string, len(items))
+	for i, item := range items {
+		ids[i] = item.Pending.ID
+	}
+	_, shown := p.Shown(items)
+	p.Clamp(len(items))
+	next := p.cursor
+	if shown && !p.keyed {
+		at := slices.IndexFunc(items[:next], func(item approval.QueueItem) bool {
+			return item.Pending.Step == items[next].Pending.Step && !slices.Contains(p.drawn, item.Pending.ID)
+		})
+		if at >= 0 {
+			next = at
+		}
+	}
+	if !slices.Equal(ids, p.drawn) {
+		p.drawn = ids
+		p.wait(panelSettle)
+	}
+	if ids[next] != p.selected {
+		if p.selected != "" && !p.answered {
+			p.wait(textSettle)
+		}
+		p.cursor, p.selected, p.keyed, p.answered = next, ids[next], false, false
 		p.Collapse()
 	}
 }
 
-func (p *approvalPanel) Down(n int) {
-	if p.cursor < n-1 {
-		p.cursor++
+// Shown finds the request on screen in items, false once it was decided.
+func (p *approvalPanel) Shown(items []approval.QueueItem) (approval.Request, bool) {
+	at := slices.IndexFunc(items, func(item approval.QueueItem) bool { return item.Pending.ID == p.selected })
+	if at < 0 {
+		return approval.Request{}, false
+	}
+	p.cursor = at
+	return items[at].Pending.Request, true
+}
+
+// Move selects a neighbour of the request on screen.
+func (p *approvalPanel) Move(delta int, items []approval.QueueItem) {
+	if next := p.cursor + delta; next >= 0 && next < len(items) {
+		p.cursor, p.selected = next, items[next].Pending.ID
 		p.Collapse()
 	}
 }
@@ -42,6 +121,6 @@ func (p *approvalPanel) ScrollToBottom(total int) {
 func (p *approvalPanel) Clamp(n int) { p.cursor = max(0, min(p.cursor, n-1)) }
 
 func (p *approvalPanel) Reset() {
-	p.cursor = 0
+	p.cursor, p.selected, p.drawn = 0, "", nil
 	p.Collapse()
 }

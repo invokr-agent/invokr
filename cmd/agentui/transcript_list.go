@@ -1,6 +1,7 @@
 package agentui
 
 import (
+	"slices"
 	"strconv"
 
 	"github.com/antonikliment/tuikit"
@@ -32,8 +33,13 @@ func (m *model) transcriptItems() []tuikit.ListItem {
 			return "\n" + ui.Invokr.Muted.Render(wrapText(m.startHints(), width)) + "\n"
 		}})
 	}
+	var queued []approval.QueueItem
+	if m.approvalQueue != nil {
+		queued = m.approvalQueue.Snapshot()
+	}
 	for idx := range m.chatLog.messages {
 		msg := &m.chatLog.messages[idx]
+		msg.waiting = msg.toolID != "" && slices.ContainsFunc(queued, func(item approval.QueueItem) bool { return item.Pending.CallID == msg.toolID })
 		id := messageItemID(msg.id)
 		if msg.live() {
 			m.chat.Invalidate(id)

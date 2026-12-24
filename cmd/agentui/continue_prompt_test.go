@@ -57,6 +57,7 @@ func TestContinuePromptRendersInThePanelAndAnswers(t *testing.T) {
 		t.Fatalf("panel offers an always option for the continue prompt: %q", view)
 	}
 
+	settlePanel(m)
 	m.updateKey(testTextKey("y")) //nolint:errcheck
 	select {
 	case approved := <-answered:
@@ -81,6 +82,7 @@ func TestContinuePromptDenyKeepsWrapUp(t *testing.T) {
 	answered := make(chan bool, 1)
 	go func() { answered <- session.gate(ctx, budgetQuestion) }()
 	waitForQueueLen(t, m.approvalQueue, 1)
+	settlePanel(m)
 
 	m.updateKey(testTextKey("n")) //nolint:errcheck
 	select {
@@ -130,6 +132,7 @@ func TestContinuePromptCarriesThePinToTheQueue(t *testing.T) {
 	chatAnswered := make(chan bool, 1)
 	go func() { chatAnswered <- goal.gate(approval.Pin(ctx), budgetQuestion) }()
 	waitForQueueLen(t, queue, 2)
+	settlePanel(m)
 
 	queued := queue.Snapshot()
 	if countPinned(queued, true) != 1 || countPinned(queued, false) != 1 {
@@ -143,6 +146,7 @@ func TestContinuePromptCarriesThePinToTheQueue(t *testing.T) {
 	}
 
 	m.updateKey(testTextKey("y")) //nolint:errcheck
+	settlePanel(m)
 	m.updateKey(testTextKey("y")) //nolint:errcheck
 	if queue.Len() != 0 {
 		t.Fatalf("queue still holds %d items", queue.Len())

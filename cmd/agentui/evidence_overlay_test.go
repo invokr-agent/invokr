@@ -146,10 +146,12 @@ func TestEvidenceOverlayDoesNotStealApprovalAndPlainKeepsGuard(t *testing.T) {
 		done <- struct{}{}
 	}()
 	waitForQueueLen(t, m.approvalQueue, 1)
+	settlePanel(m)
 	m.updateKey(testModifiedKey('r', tea.ModAlt))
 	if m.overlay.IsOpen() {
 		t.Fatal("evidence overlay obscured pending approval")
 	}
+	settlePanel(m)
 	m.updateKey(testTextKey("n"))
 	<-done
 

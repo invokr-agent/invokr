@@ -375,6 +375,7 @@ func TestAlwaysAllowGrantsTheSubjectThenApproves(t *testing.T) {
 		done <- decision
 	}()
 	waitForQueueLen(t, m.approvalQueue, 1)
+	settlePanel(m)
 
 	m.updateKey(testTextKey("a")) //nolint:errcheck
 	if decision := <-done; !decision.Approved {
@@ -405,6 +406,7 @@ func TestAlwaysAllowRefusesARequestWithNoSubject(t *testing.T) {
 
 	go broker.RequestApproval(ctx, approval.Request{Tool: "shell", Summary: "no subject"}) //nolint:errcheck
 	waitForQueueLen(t, m.approvalQueue, 1)
+	settlePanel(m)
 
 	m.updateKey(testTextKey("a")) //nolint:errcheck
 	// Nothing standing grants could match, so the request must stay pending
@@ -1091,6 +1093,13 @@ func waitForQueueLen(t *testing.T, q interface{ Len() int }, n int) {
 	t.Fatalf("timed out waiting for queue len=%d, got %d", n, q.Len())
 }
 
+// settlePanel draws the approval panel and lets it stand long enough for a
+// decision key to count.
+func settlePanel(m *model) {
+	m.syncChatViewport(true)
+	m.approvals.quietUntil = time.Time{}
+}
+
 func TestModel_QueueRendersWhenItemsPresent(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -1143,6 +1152,7 @@ func TestModel_NarrowApprovalFlowShowsDetailsBeforeDecision(t *testing.T) {
 		}
 	}
 
+	settlePanel(m)
 	m.updateKey(testTextKey("n")) //nolint:errcheck
 	if err := <-done; err == nil {
 		t.Fatal("approval succeeded after deny")
@@ -1164,6 +1174,7 @@ func TestModel_QueueApproveItem(t *testing.T) {
 		done <- err
 	}()
 	waitForQueueLen(t, m.approvalQueue, 1)
+	settlePanel(m)
 
 	m.updateKey(testTextKey("y")) //nolint:errcheck
 	select {
@@ -1191,6 +1202,7 @@ func TestModel_QueueDenyItem(t *testing.T) {
 		done <- err
 	}()
 	waitForQueueLen(t, m.approvalQueue, 1)
+	settlePanel(m)
 
 	m.updateKey(testTextKey("n")) //nolint:errcheck
 	select {
@@ -1218,6 +1230,7 @@ func TestModel_QueueApproveAll(t *testing.T) {
 		}()
 	}
 	waitForQueueLen(t, m.approvalQueue, 3)
+	settlePanel(m)
 
 	m.updateKey(testTextKey("Y")) //nolint:errcheck
 	for i := 0; i < 3; i++ {
@@ -1246,6 +1259,7 @@ func TestModel_QueueDenyAll_via_D(t *testing.T) {
 		}()
 	}
 	waitForQueueLen(t, m.approvalQueue, 2)
+	settlePanel(m)
 
 	m.updateKey(testTextKey("N")) //nolint:errcheck
 	for i := 0; i < 2; i++ {
@@ -1275,6 +1289,7 @@ func TestModel_QueueDenyAll_via_Esc(t *testing.T) {
 		}()
 	}
 	waitForQueueLen(t, m.approvalQueue, 2)
+	settlePanel(m)
 
 	m.updateKey(tea.KeyPressMsg{Code: tea.KeyEscape}) //nolint:errcheck
 	for i := 0; i < 2; i++ {
@@ -1302,6 +1317,7 @@ func TestModel_QueueCursorNav(t *testing.T) {
 		}()
 	}
 	waitForQueueLen(t, m.approvalQueue, 3)
+	settlePanel(m)
 
 	m.approvals.expanded = true
 	m.updateKey(testTextKey("j")) //nolint:errcheck
@@ -1332,6 +1348,7 @@ func TestModel_ApprovalDetailsScrollToEnd(t *testing.T) {
 		_, _ = broker.RequestApproval(ctx, approval.Request{Tool: "apply_patch", Details: strings.Join(details, "\n")})
 	}()
 	waitForQueueLen(t, m.approvalQueue, 1)
+	settlePanel(m)
 
 	m.updateKey(testTextKey("v")) //nolint:errcheck
 	initial := ansi.Strip(m.chatContent())
@@ -1741,10 +1758,11 @@ func TestModel_ApprovalOpenLocksTheInput(t *testing.T) {
 		done <- err
 	}()
 	waitForQueueLen(t, queue, 1)
+	settlePanel(m)
 
-	// A word with a decision letter in it must decide nothing and type nothing:
-	// the box stays empty and says where the keys go.
-	for _, ch := range []string{"a", "b", "c", " ", "x"} {
+	// Letters that are no key of the panel decide nothing and type nothing: the
+	// box stays empty and says where the keys go.
+	for _, ch := range []string{"b", "c", " ", "x"} {
 		m.updateKey(testTextKey(ch)) //nolint:errcheck
 	}
 	if queue.Len() != 1 {
@@ -1764,6 +1782,7 @@ func TestModel_ApprovalOpenLocksTheInput(t *testing.T) {
 	if !m.approvals.expanded {
 		t.Fatal("v must still expand the selected approval")
 	}
+	settlePanel(m)
 	m.updateKey(testTextKey("n")) //nolint:errcheck
 	if err := <-done; err == nil {
 		t.Fatal("n should still deny the selected request")
@@ -1792,6 +1811,7 @@ func TestModel_ApprovalOpenIgnoresPaste(t *testing.T) {
 		done <- err
 	}()
 	waitForQueueLen(t, queue, 1)
+	settlePanel(m)
 
 	// A paste that reads like a decision letter must neither type nor decide: the
 	// box stays empty and the request is still pending.
@@ -1875,6 +1895,7 @@ func TestModel_PendingApprovalDefersToChat(t *testing.T) {
 	if m.logPanel.mode != modeChat {
 		t.Fatal("pending approval should lock view switching in Chat")
 	}
+	settlePanel(m)
 	m.updateKey(testTextKey("y")) //nolint:errcheck
 	if err := <-done; err != nil {
 		t.Fatalf("approve pending request: %v", err)
