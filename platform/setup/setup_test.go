@@ -13,6 +13,7 @@ import (
 
 	"github.com/invokr-agent/invokr/config"
 	"github.com/invokr-agent/invokr/constants"
+	"github.com/invokr-agent/invokr/support/fsutil"
 )
 
 func TestEnsureAtCreatesHomeAndDefaultConfig(t *testing.T) {
@@ -532,5 +533,19 @@ func TestRunQuestionnaireFromExistingPrefillsConfiguredAnswers(t *testing.T) {
 	}
 	if cfg.UI.SyntaxTheme != "github-light" {
 		t.Fatalf("written ui.syntax_theme = %q, want github-light", cfg.UI.SyntaxTheme)
+	}
+}
+
+func TestEnsureFirstRunAsksWhenTheHomeHasNoConfig(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("INVOKR_HOME", home)
+	isTerminal = func(any) bool { return true }
+	t.Cleanup(func() { isTerminal = fsutil.IsTerminal })
+
+	if _, err := EnsureFirstRun(strings.NewReader("http://answered:1\n\n\n\n\n"), io.Discard); err != nil {
+		t.Fatalf("EnsureFirstRun returned error: %v", err)
+	}
+	if cfg := readConfig(t, PathsFor(home).ConfigPath); cfg.Provider.BaseURL != "http://answered:1" {
+		t.Fatalf("an empty home skipped the questionnaire: base URL %q", cfg.Provider.BaseURL)
 	}
 }
