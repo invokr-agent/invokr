@@ -54,14 +54,18 @@ type genericRenderer struct{}
 
 func (genericRenderer) Summary(m message, width int) string {
 	line := settledToolLine(m, width)
-	if text := strings.TrimRight(m.toolOutput, "\n"); text != "" {
-		line += "\n" + foldIndicator(strings.Count(text, "\n")+1, width)
+	text, summary := readableResult(m)
+	if text = strings.TrimRight(text, "\n"); text == "" {
+		return line
 	}
-	return line
+	return line + "\n" + foldLine(cmp.Or(summary, moreLines(strings.Count(text, "\n")+1)), width)
 }
 
 func (genericRenderer) Detail(m message, width int) string {
 	text, file := resultBlock(m)
+	if file == "" {
+		text = wrapText(text, max(1, width-4))
+	}
 	return withOutputBlock(settledToolLine(m, width), text, file, width, 0)
 }
 
@@ -258,8 +262,10 @@ func tailLines(text string, n int) ([]string, int) {
 	return lines[len(lines)-n:], len(lines) - n
 }
 
-func foldIndicator(hidden, width int) string {
-	return "    " + ui.Invokr.Muted.Render(ansi.Truncate("▸ "+moreLines(hidden), max(1, width-4), "…"))
+func foldIndicator(hidden, width int) string { return foldLine(moreLines(hidden), width) }
+
+func foldLine(text string, width int) string {
+	return "    " + ui.Invokr.Muted.Render(ansi.Truncate("▸ "+strutil.VisibleControls(text), max(1, width-4), "…"))
 }
 
 func withOutputBlock(line, output, file string, width, maxLines int) string {
@@ -277,6 +283,9 @@ func withOutputBlock(line, output, file string, width, maxLines int) string {
 // one, otherwise the info string of a code fence wrapping the result. Neither
 // known leaves the block plain muted text, exactly as before.
 func resultBlock(m message) (text, file string) {
+	if readable, _ := readableResult(m); readable != m.toolOutput {
+		return readable, ""
+	}
 	text, file = m.toolOutput, outputFile(m.toolArgs)
 	var lang string
 	if text, lang = stripFence(text); lang != "" {
