@@ -125,7 +125,11 @@ func approveSeals(ctx context.Context, missing []missingSeal) error {
 	req.Confined, req.Writes, req.ReadOnly = true, true, false
 	req.Protected = req.Protected || slices.ContainsFunc(missing, func(m missingSeal) bool { return !m.asked })
 	paths := core.MapSlice(missing, func(m missingSeal) string { return m.Path })
-	req.Summary = "Let this workspace create protected paths (.git hooks or config, .invokr) that do not exist yet"
+	what := strings.TrimSpace(req.Summary)
+	if what == "" {
+		what = "Run " + req.Subject
+	}
+	req.Summary = what + ". While it runs it could also create git hooks, git config or .invokr files: those do not exist yet, so invokr cannot lock them. You are asked once for each."
 	req.Details = "These paths do not exist and cannot be sealed. This process and its children could create or modify them:\n" + strings.Join(paths, "\n")
 	handled, err := approval.Authorize(ctx, nil, req, true)
 	if !handled {
