@@ -1,6 +1,7 @@
 package agentui
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,6 +32,7 @@ const (
 // frame. The model is read live, because /model switches it.
 type statusline struct {
 	folder, branch string
+	running        int // background commands
 }
 
 func newStatusline() statusline {
@@ -68,6 +70,9 @@ func (s statusline) view(model, reasoning, mode string, width int) string {
 		lock = glyphYOLO
 	}
 	cells := []string{cell(lock, ui.Invokr.Warn, mode)}
+	if s.running > 0 {
+		cells = append(cells, ui.Invokr.Info.Render(fmt.Sprintf("%d running (/ps)", s.running)))
+	}
 	if s.folder != "" {
 		cells = append(cells, cell(glyphFolder, ui.Invokr.Muted, s.folder))
 	}

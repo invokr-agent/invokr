@@ -53,6 +53,23 @@ type processRecord struct {
 	done       chan struct{}
 }
 
+// BackgroundProcess is a snapshot of one background command.
+type BackgroundProcess = processRecord
+
+// BackgroundProcesses lists a session's background commands, oldest first.
+func BackgroundProcesses(sessionID string) []BackgroundProcess {
+	list := processes.list(sessionID)
+	slices.SortFunc(list, func(a, b BackgroundProcess) int { return a.StartedAt.Compare(b.StartedAt) })
+	return list
+}
+
+// StopBackground ends one of the session's background commands.
+func StopBackground(sessionID, id string) {
+	if processes.ownedBy(id, sessionID) {
+		processes.kill(id)
+	}
+}
+
 // processResult carries snapshots of the records themselves: processRecord's
 // json tags are exactly the model-facing view (the bookkeeping fields are
 // tagged "-"), and a snapshot is taken under the store lock.
@@ -157,6 +174,11 @@ func waitBackgroundProcess(dispatcher events.Dispatcher, ctx context.Context, re
 		}
 	}
 	processes.finish(record.ID, exitCode)
+	how := fmt.Sprintf("finished with exit code %d", exitCode)
+	if exitCode < 0 {
+		how = "was stopped"
+	}
+	events.Notice(context.WithoutCancel(ctx), dispatcher, record.SessionID, "", "background command "+how+": "+shellCommandLabel(strutil.VisibleControls(record.Command)))
 	dispatchShellAudit(dispatcher, ctx, plan, core.Outcome(err), err)
 }
 

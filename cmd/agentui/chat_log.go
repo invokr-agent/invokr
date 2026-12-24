@@ -520,13 +520,18 @@ func (c *chatLog) appendNotice(text string) {
 			c.messages = c.messages[:len(c.messages)-1] // the new line counts the old one
 		}
 	}
-	c.Append(message{role: "tool", text: text})
+	c.appendAboveReply(message{role: "tool", text: text})
 }
 
 // appendReasoning adds a step's reasoning in full. It arrives once the reply is
 // complete, so on a final turn it goes above the answer already streamed.
 func (c *chatLog) appendReasoning(text string) {
-	c.Append(message{role: "reasoning", text: strings.TrimSpace(text)})
+	c.appendAboveReply(message{role: "reasoning", text: strings.TrimSpace(text)})
+}
+
+// appendAboveReply keeps a reply that is still streaming last, and so in one piece.
+func (c *chatLog) appendAboveReply(msg message) {
+	c.Append(msg)
 	if n := len(c.messages); n > 1 && c.messages[n-2].role == "assistant" && c.messages[n-2].streaming {
 		c.messages[n-2], c.messages[n-1] = c.messages[n-1], c.messages[n-2]
 	}

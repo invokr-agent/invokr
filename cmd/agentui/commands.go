@@ -89,6 +89,7 @@ func init() {
 		{name: "memory", usage: "/memory", summary: "show memory status and recent records", handler: runBackendCommand, plain: runPlainBackend, needsBackend: true},
 		{name: "reasoning", usage: "/reasoning [none|minimal|low|medium|high|xhigh|max|default]", summary: "show or set llama.cpp reasoning effort", handler: sessionCmd(reasoningFeedback), plain: sessionText(reasoningFeedback)},
 		{name: "profile", usage: "/profile [name]", summary: "list profiles or switch model+prompt", handler: sessionCmd(profileCommandText), plain: sessionText(profileCommandText)},
+		{name: "ps", usage: psUsage, summary: "list background commands, read a log, or stop one", handler: textCmd((*model).processCommand)},
 		{name: "progress", usage: "/progress [all|new|off]", summary: "show or set tool progress", handler: voidCmd((*model).setProgress)},
 		{name: "recorded", usage: "/recorded", summary: "show recorded calls for this request (alt+r)", handler: func(m *model, _ string, _ []string) tea.Cmd { m.showRecorded(); return nil }, plain: func(context.Context, CommandBackend, turn.Session, string, []string) (string, bool) {
 			return "Recorded-call overlay unavailable in plain mode; see printed execution history", true

@@ -62,6 +62,10 @@ In the TUI, `@` and tab attach a file; an image is attached as
 `[image 1: name, size]`, as is one whose path you paste or drop, or one you
 paste from the clipboard with `ctrl+v`.
 
+Background commands show as `N running (/ps)` in the status line, and a line in
+the chat says when one ends. `/ps` lists them, `/ps log <n>` shows the end of a
+log and `/ps stop <n>` ends one.
+
 In the TUI, batched approvals collect in one panel. Keys:
 `y` yes, `a` always, `n` no, `v` details, `Y` yes all, `N`/`esc` no all.
 `a` stores a standing grant for 24 hours in this project, so it also covers later calls.

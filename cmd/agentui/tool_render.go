@@ -117,8 +117,14 @@ func shellText(output string) string {
 	var res struct {
 		Stdout *string `json:"stdout"`
 		Stderr string  `json:"stderr"`
+		ID     string  `json:"process_id"`
+		Log    string  `json:"log_path"`
 	}
-	if err := json.Unmarshal([]byte(output), &res); err != nil || res.Stdout == nil {
+	err := json.Unmarshal([]byte(output), &res)
+	if err == nil && res.ID != "" && res.Log != "" {
+		return "started in the background (/ps)"
+	}
+	if err != nil || res.Stdout == nil {
 		return plainTokfMarker(exitCodeLine.ReplaceAllString(output, ""))
 	}
 	streams := []string{strings.TrimRight(*res.Stdout, "\n"), strings.TrimRight(res.Stderr, "\n")}

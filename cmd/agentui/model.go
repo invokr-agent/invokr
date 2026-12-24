@@ -992,7 +992,12 @@ func (m *model) hintsCollapsed() bool {
 // left, how full the context window is on the right.
 func (m *model) statusRow() string {
 	width := m.mainWidth()
-	return joinEnds(m.statusline.view(m.modelName(), reasoningLabel(m.session), string(m.policy.Mode()), width), m.contextStatus(width), width)
+	m.statusline.running = m.runningProcesses()
+	right, room := m.contextStatus(width), width
+	if m.statusline.running > 0 && width >= compactHelpWidth {
+		room -= ansi.StringWidth(right) + 1 // the count takes the last cell's place, not a second row
+	}
+	return joinEnds(m.statusline.view(m.modelName(), reasoningLabel(m.session), string(m.policy.Mode()), room), right, width)
 }
 
 // quitConfirmWindow is how long an armed ctrl+c stays armed before a second
