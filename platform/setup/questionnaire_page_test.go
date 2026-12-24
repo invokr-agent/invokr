@@ -37,3 +37,15 @@ func TestFirstScreenShowsHeaderAndQuestion(t *testing.T) {
 		}
 	}
 }
+
+func TestFirstRunAsksTwoStepsUnlessMoreIsChosen(t *testing.T) {
+	form := pageForm(t)
+	form.NextGroup()
+	if view := form.View(); !strings.Contains(view, "setup 2 of 2") || !strings.Contains(view, "More options?") {
+		t.Fatalf("second step is not the offer of more options:\n%s", view)
+	}
+	form.NextGroup()
+	if form.State != huh.StateCompleted {
+		t.Fatalf("setup asks further questions without being told to:\n%s", form.View())
+	}
+}

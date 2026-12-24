@@ -29,6 +29,7 @@ import (
 // under it says why it is empty when the server cannot be asked.
 func runQuestionnairePage(in io.Reader, out io.Writer, answers Answers, homeDisplay string) (QuestionnaireResult, error) {
 	probe := &modelProbe{}
+	more := false
 	steps := setupSteps("setup", huh.NewGroup(
 		huh.NewInput().Title("LLM provider base URL").
 			Description("An OpenAI-compatible endpoint, e.g. http://localhost:8080/v1.").Value(&answers.ProviderBaseURL),
@@ -37,6 +38,11 @@ func runQuestionnairePage(in io.Reader, out io.Writer, answers Answers, homeDisp
 			DescriptionFunc(func() string { return probe.status(answers.ProviderBaseURL) }, &answers.ProviderBaseURL).
 			Value(&answers.Model),
 	), huh.NewGroup(
+		huh.NewConfirm().Title("More options?").
+			Description("Home path, starter skills, memory, syntax theme, reads outside the project.\nNo keeps the defaults: starter skills are installed, memory and outside reads stay off.\nctrl+o in the app and `invokr setup` change them later.").
+			Value(&more),
+	))
+	extra := setupSteps("more options", huh.NewGroup(
 		huh.NewInput().Title("Invokr home path").
 			Description(fmt.Sprintf("Where config, memory, skills and the toolbox live, and %s, the system prompt you can edit.", constants.PersonaFilename)).
 			Value(&homeDisplay),
@@ -56,7 +62,10 @@ func runQuestionnairePage(in io.Reader, out io.Writer, answers Answers, homeDisp
 	), huh.NewGroup(
 		huh.NewConfirm().Title("Reset JSON profiles?").Description("Replace shipped JSON profiles in <home>/profiles.").Value(&answers.ResetToolTemplates),
 	))
-	form := newForm(in, out, false, steps...).WithKeyMap(pageKeyMap())
+	for _, group := range extra {
+		group.WithHideFunc(func() bool { return !more })
+	}
+	form := newForm(in, out, false, append(steps, extra...)...).WithKeyMap(pageKeyMap())
 	if err := runForm(form, false); err != nil {
 		return QuestionnaireResult{}, err
 	}
