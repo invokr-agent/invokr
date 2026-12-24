@@ -348,6 +348,10 @@ func (p *TurnProcessor) processNativeCall(ctx context.Context, turn int, nativeC
 			result.outcome.Tool = name
 			result.outcome.Kind = turnpkg.OutcomeKindError
 			result.sig = toolCallSignature{Name: name, Key: strutil.HashHex(name + "\x00" + nativeCall.Arguments), Args: nativeCall.Arguments}
+			failed := events.ToolPayload{ID: nativeCall.ID, Turn: turn, Name: name, Arguments: nativeCall.Arguments}
+			p.dispatchToolEvent(ctx, events.EventToolStarted, failed)
+			failed.Error = err.Error()
+			p.dispatchToolEvent(ctx, events.EventToolFailed, failed)
 		}
 		return result
 	}

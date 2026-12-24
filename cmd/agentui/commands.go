@@ -413,7 +413,7 @@ func runPlainBackend(ctx context.Context, backend CommandBackend, _ turn.Session
 func plainContextText(session turn.Session, _ []string) string {
 	usage, ok := sessionUsage(session)
 	if !ok || !usage.Available {
-		return "usage unavailable"
+		return noUsageYet
 	}
 	breakdown := usageBreakdownOf(usage, contextBreakdown(session))
 	return usagePlainText(usage, breakdown, usageGroups(breakdown), compactionEstimate(session),
@@ -455,10 +455,12 @@ func runClearCommand(m *model, _ string, _ []string) tea.Cmd {
 	return tea.Quit
 }
 
+const noUsageYet = "no usage yet: it shows after the first reply"
+
 func runContextCommand(m *model, _ string, _ []string) tea.Cmd {
 	usage, ok := sessionUsage(m.session)
 	if !ok || !usage.Available {
-		m.commandMessage("usage unavailable")
+		m.commandMessage(noUsageYet)
 	} else {
 		m.openUsagePanel(usage, usageBreakdownOf(usage, contextBreakdown(m.session)), compactionThreshold(m.session, usage.ContextWindowTokens))
 	}

@@ -6,6 +6,7 @@ import (
 
 	"github.com/antonikliment/tuikit"
 	"github.com/invokr-agent/invokr/capability/approval"
+	"github.com/invokr-agent/invokr/constants"
 	"github.com/invokr-agent/invokr/surface/ui"
 )
 
@@ -75,6 +76,9 @@ func (m *model) startHints() string {
 	hints := "Ask for a change, or try:  explain this project\n/  commands    @  attach a file or image    " + m.keys.Help.Help().Key + "  keys"
 	if mode := modeHints[m.policy.Mode()]; mode != "" {
 		hints += "\n" + mode + "  " + m.keys.CycleMode.Help().Key + " changes the mode"
+	}
+	if window := m.usage.ContextWindowTokens; window > 0 && window < constants.MinimumRecommendedContextWindowTokens {
+		hints += "\nThe context window of " + formatTokensCompact(window) + " is below the recommended " + formatTokensCompact(constants.MinimumRecommendedContextWindowTokens) + ": long tasks are compacted more often."
 	}
 	return hints
 }

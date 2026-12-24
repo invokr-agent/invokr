@@ -138,6 +138,10 @@ func savedToolBlock(call turn.ExecutionEvidence) message {
 	return msg
 }
 
+func (c *chatLog) toolRunning() bool {
+	return slices.ContainsFunc(c.messages, func(m message) bool { return m.role == "tool" && m.text == "" && m.toolStatus == toolRunning })
+}
+
 func (c *chatLog) Len() int { return len(c.messages) }
 
 // Last returns a pointer to the last message, or nil if the log is empty.

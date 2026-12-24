@@ -1181,6 +1181,8 @@ func (m *model) chatTail() string {
 			b.WriteString(renderRunning(m.spinner.View(), "waiting for approval", ui.Invokr.Warn, m.sentAt, m.mainWidth()) + "\n\n")
 		} else if !m.compactingAt.IsZero() {
 			b.WriteString(renderRunning(m.spinner.View(), "compacting context", ui.Invokr.Info, m.compactingAt, m.mainWidth()) + "\n\n")
+		} else if m.chatLog.toolRunning() {
+			b.WriteString(renderRunning(m.spinner.View(), "running a tool", ui.Invokr.Info, m.sentAt, m.mainWidth()) + "\n\n")
 		} else {
 			b.WriteString(renderThinking(m.spinner.View(), m.sentAt, m.heardAt, m.mainWidth()) + "\n\n")
 		}
