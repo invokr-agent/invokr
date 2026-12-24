@@ -59,14 +59,12 @@ type model struct {
 	overlay    tuikit.Overlay
 	usagePanel usagePanel
 	toolDialog toolDialog
-	// pendingToolSuggestion names a toolbox tool to offer after this drain;
-	// toolSuggested keeps each offer to once per session.
-	pendingToolSuggestion string
-	toolSuggested         map[string]bool
-	settings              settingsPanel
-	chat                  tuikit.MemoList
-	help                  help.Model
-	input                 textarea.Model
+	// toolSuggested keeps each offer of a toolbox tool to once per session.
+	toolSuggested map[string]bool
+	settings      settingsPanel
+	chat          tuikit.MemoList
+	help          help.Model
+	input         textarea.Model
 	// images are attached to the next submitted prompt.
 	images     []inference.ContentBlock
 	spinner    spinner.Model
@@ -809,7 +807,7 @@ func (m *model) updateToolEvents() (tea.Model, tea.Cmd) {
 	if m.logPanel.enabled() {
 		m.syncLogViewport()
 	}
-	return m, tea.Batch(m.notifyPendingCmd(), m.openToolSuggestion())
+	return m, m.notifyPendingCmd()
 }
 
 func (m *model) drainToolEvents() {
