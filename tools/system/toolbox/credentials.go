@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -83,6 +84,14 @@ func WriteToolSecret(toolboxDir, tool, token string) (string, error) {
 	if tool == "" || tool != filepath.Base(tool) || strings.HasPrefix(tool, ".") {
 		return "", fmt.Errorf("invalid tool name %q", tool)
 	}
+	unlock, err := LockToolDirs(toolboxDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("tool %q is not installed: %w", tool, err)
+	}
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
 	dir := filepath.Join(toolboxDir, tool)
 	if _, err := findToolboxSpecFile(dir); err != nil {
 		return "", fmt.Errorf("tool %q is not installed: %w", tool, err)
