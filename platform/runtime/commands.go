@@ -131,13 +131,14 @@ func (c *CommandService) installTool(ctx context.Context, args []string) (string
 	if i < 0 {
 		return "", fmt.Errorf("tool %q not found in %s", args[1], toolbox.HubRepo)
 	}
-	if err := toolbox.InstallHubTool(c.app, found[i], args[2]); err != nil {
+	notice, err := toolbox.InstallHubTool(c.app, found[i], args[2])
+	if err != nil {
 		return "", err
 	}
 	if c.events != nil {
 		c.events.Dispatch(ctx, events.Event{Type: events.EventToolboxRefreshRequested})
 	}
-	return args[1] + " installed", nil
+	return args[1] + " installed" + notice, nil
 }
 
 func (c *CommandService) renderAgents() string {

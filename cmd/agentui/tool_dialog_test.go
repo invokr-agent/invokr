@@ -132,7 +132,10 @@ func TestToolDialogInstallReloadsCustomTools(t *testing.T) {
 	// The install lands while the dialog is open; the live catalog now has it.
 	s.specs = append(s.specs, core.ToolSpec{Name: "units", Metadata: core.ToolMetadata{Source: "toolbox"}})
 	s.listings = append(s.listings, tool_search.Listing{Name: "units"})
-	m.updateToolToggle(toolToggleMsg{name: "units", installed: true})
+	m.updateToolToggle(toolToggleMsg{name: "units", installed: true, output: "units installed; notice"})
+	if got := ansi.Strip(m.overlay.Content()); !strings.Contains(got, "units installed; notice") {
+		t.Fatalf("install message not shown: %q", got)
+	}
 	_, _ = m.updateToolDialogKey(tea.KeyPressMsg{Code: tea.KeyTab})
 	if got := ansi.Strip(m.overlay.Content()); !strings.Contains(got, "[off] units") {
 		t.Fatalf("custom tab after install = %q", got)

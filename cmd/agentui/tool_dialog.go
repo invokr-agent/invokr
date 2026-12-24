@@ -43,7 +43,8 @@ type toolToggleMsg struct {
 	name    string
 	enabled bool
 	err     error
-	// hubLoaded carries an Install-tab listing; installed reports an install of name.
+	// hubLoaded carries an Install-tab listing; installed reports an install of name, output its message.
+	output               string
 	hub                  []toolbox.HubTool
 	hubLoaded, installed bool
 }
@@ -296,8 +297,8 @@ func (m *model) installSelectedTool() tea.Cmd {
 	m.renderToolDialog()
 	name, approval := d.hub[i].Name, d.approval(d.hub[i])
 	return func() tea.Msg {
-		_, err := m.commands.Execute(m.ctx, "toolbox", []string{"install", name, approval})
-		return toolToggleMsg{name: name, installed: true, err: err}
+		output, err := m.commands.Execute(m.ctx, "toolbox", []string{"install", name, approval})
+		return toolToggleMsg{name: name, installed: true, output: output, err: err}
 	}
 }
 
@@ -312,7 +313,7 @@ func (m *model) updateToolToggle(msg toolToggleMsg) {
 			d.hub[i].Installed = d.hub[i].Installed || d.hub[i].Name == msg.name
 		}
 		m.reloadToolEntries()
-		d.feedback = msg.name + " installed — now under Custom tools"
+		d.feedback = "now under Custom tools: " + msg.output
 	case msg.err != nil:
 		d.feedback = "error: " + msg.err.Error()
 	default:

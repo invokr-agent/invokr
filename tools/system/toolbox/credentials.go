@@ -75,6 +75,8 @@ func (p *executableTool) requestBytes(ctx context.Context, call *core.ToolCall) 
 	}{call, creds})
 }
 
+const secretsFile = ".secrets.json"
+
 // WriteToolSecret stores token as {"token": ...} in the tool's owner-only
 // secrets file, replacing any previous one atomically.
 func WriteToolSecret(toolboxDir, tool, token string) (string, error) {
@@ -93,7 +95,7 @@ func WriteToolSecret(toolboxDir, tool, token string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	path := filepath.Join(dir, ".secrets.json")
+	path := filepath.Join(dir, secretsFile)
 	if err := fsutil.WriteFileAtomic(path, data, 0o600); err != nil {
 		return "", fmt.Errorf("write %s: %w", path, err)
 	}
