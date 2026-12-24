@@ -114,6 +114,10 @@ func (r *plainResponseRenderer) handleEvent(ev events.Event) {
 	}
 	if ev.Type != events.EventAssistantDelta {
 		writePlain(r.errOut, renderToolEvent(ev), "\n")
+		if r.deltaRendered && ev.Notice != nil && ev.Notice.Text == events.FirstAnswerKeptNotice {
+			writePlain(r.out, "\n\n")
+			r.deltaRendered = false
+		}
 		return
 	}
 	if !r.deltaRendered {

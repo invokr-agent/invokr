@@ -146,6 +146,8 @@ type runState struct {
 	nudgeAppended bool
 	summaryNudged bool
 	noToolNudges  int
+	firstAnswer   string
+	firstMessages []inference.Message
 	parseStreak   int
 	workTerms     []string
 }
@@ -503,6 +505,9 @@ func (r *Runner) finishOrRetry(ctx context.Context, req RunRequest, result turnR
 	if !result.done || r.nudgeSummary(ctx, req, state, result) || r.nudgeNoTools(ctx, req, state, result) {
 		return turnpkg.AgentResponse{}, false
 	}
+	if r.keepFirstAnswer(ctx, req, state) {
+		result = turnResult{answer: state.firstAnswer}
+	}
 	return r.finishTurn(ctx, req, result, streamed, *state, started, turn), true
 }
 
@@ -543,6 +548,9 @@ var copiedToolCount = regexp.MustCompile(`(?i)^(?:(?:i'll|i will|let me) (?:insp
 // what it already knows.
 var investigableMarkers = []string{"go test", "go build", "npm", "pytest", "cargo", "make "}
 
+// notPath matches the dotted or slashed words that name no file.
+var notPath = regexp.MustCompile(`(?i)^(?:v?[0-9./-]+|and/or)$`)
+
 func needsInvestigation(prompt string) bool {
 	low := strings.ToLower(prompt)
 	for _, marker := range investigableMarkers {
@@ -552,7 +560,7 @@ func needsInvestigation(prompt string) bool {
 	}
 	for _, field := range strings.FieldsFunc(prompt, notTermRune) {
 		field = strings.TrimRight(field, ".") // the end of a sentence is no path
-		if len(field) > 3 && strings.ContainsAny(field, "./") {
+		if len(field) > 3 && strings.ContainsAny(field, "./") && !notPath.MatchString(field) {
 			return true
 		}
 	}
@@ -566,12 +574,30 @@ func (r *Runner) nudgeNoTools(ctx context.Context, req RunRequest, state *runSta
 	answer := strings.TrimSpace(result.answer)
 	if state.noToolNudges >= 2 || (state.noToolNudges == 1 && !copiedToolCount.MatchString(answer)) ||
 		state.callCount > 0 || result.toolCallCount > 0 || answer == "" ||
-		strings.HasSuffix(answer, "?") || !needsInvestigation(req.Message) {
+		strings.HasSuffix(answer, "?") || !needsInvestigation(req.Message) || !r.hasTools(req.SessionID) {
 		return false
 	}
-	state.noToolNudges++
+	if state.noToolNudges++; state.noToolNudges == 1 && !copiedToolCount.MatchString(answer) {
+		state.firstAnswer, state.firstMessages = answer, state.messages
+	}
 	r.logger.Warn("final answer ran no tools on a repository task; nudging to inspect first")
 	r.nudge(ctx, req, state, noToolNudge, "nudging to inspect the repository before answering")
+	return true
+}
+
+// hasTools ignores the tools manager: alone it has nothing to enable or run.
+func (r *Runner) hasTools(sessionID string) bool {
+	return slices.ContainsFunc(availableSpecs(r.turnProcessor.tools, sessionID), func(spec core.ToolSpec) bool { return spec.Name != "tools" })
+}
+
+// keepFirstAnswer restores the answer the no-tool nudge questioned when the
+// retry ran no tool either: it knows no more than the first try did.
+func (r *Runner) keepFirstAnswer(ctx context.Context, req RunRequest, state *runState) bool {
+	if state.firstAnswer == "" || state.callCount > 0 {
+		return false
+	}
+	state.messages = state.firstMessages
+	events.Notice(ctx, r.events, req.SessionID, r.parentSessionID, events.FirstAnswerKeptNotice)
 	return true
 }
 
@@ -928,6 +954,9 @@ func stripToolCallMarkup(text string) string {
 // summary: a model that was looping or cut mid-output answers a "stop and
 // summarize" ask far more reliably with its reasoning budget out of the way.
 func (r *Runner) gracefulExhaustion(ctx context.Context, req RunRequest, state runState, started time.Time, reason string) (turnpkg.AgentResponse, error) {
+	if r.keepFirstAnswer(ctx, req, &state) {
+		return r.finishTurn(ctx, req, turnResult{answer: state.firstAnswer}, true, state, started, 0), nil
+	}
 	r.logger.Warn("agent budget exhausted; requesting best-effort answer", zap.String("reason", reason), zap.Int("max_turns", r.settings.MaxTurns))
 	events.Notice(ctx, r.events, req.SessionID, r.parentSessionID, reason+"; requesting best-effort answer")
 	wrapUp := exhaustionWrapUp
