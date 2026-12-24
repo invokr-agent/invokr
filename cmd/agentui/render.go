@@ -458,12 +458,7 @@ func renderApprovalQueuePanel(items []approval.QueueItem, cursor int, expanded b
 	bindings := []key.Binding{keys.ApproveItem}
 	if pattern, err := grantPattern(items[min(cursor, len(items)-1)].Pending.Request); err == nil {
 		always := keys.AlwaysAllow
-		if strings.HasPrefix(pattern, "sha256:") {
-			pattern = "this exact code"
-		} else if strings.HasPrefix(pattern, "{") {
-			pattern = "exactly these arguments"
-		}
-		always.SetHelp("a", fmt.Sprintf("always for %dh, this project: %s", standingGrantHours, strutil.OneLine(pattern)))
+		always.SetHelp("a", fmt.Sprintf("always for %dh, this project: %s", standingGrantHours, patternLabel(pattern)))
 		bindings = append(bindings, always)
 	}
 	bindings = append(bindings, keys.DenyItem, keys.ExpandItem)
@@ -479,6 +474,17 @@ func renderApprovalQueuePanel(items []approval.QueueItem, cursor int, expanded b
 	b.WriteString("\n" + wrapText(hints.ShortHelpView(bindings), inner))
 	box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(ui.Invokr.Palette.Yellow).Padding(0, 1).Width(max(20, width-2))
 	return box.Render(b.String())
+}
+
+// patternLabel is the short form of a grant pattern.
+func patternLabel(pattern string) string {
+	switch {
+	case strings.HasPrefix(pattern, "sha256:"):
+		return "this exact code"
+	case strings.HasPrefix(pattern, "{"):
+		return "exactly these arguments"
+	}
+	return strutil.OneLine(pattern)
 }
 
 // renderApprovalHeader is "APPROVAL", plus "2 of 3" and a pip per queued item

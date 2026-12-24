@@ -65,6 +65,9 @@ func TestAlwaysAllowCoversTheSameToolCall(t *testing.T) {
 	if got := store.List(); len(got) != 1 || got[0].ArgPattern != shown {
 		t.Fatalf("stored %+v, shown %q", got, shown)
 	}
+	if text := m.chatLog.messages[0].text; !strings.Contains(text, "exactly these arguments") || strings.Contains(text, "2+2") {
+		t.Errorf("chat line = %q", text)
+	}
 	if _, ok := store.Match(req); !ok {
 		t.Error("the same call asks again")
 	}

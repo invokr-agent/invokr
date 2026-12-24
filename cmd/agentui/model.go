@@ -655,7 +655,7 @@ func (m *model) alwaysAllow(req approval.Request) (tea.Model, tea.Cmd) {
 		m.syncChatViewport(true)
 		return m, nil
 	}
-	m.chatLog.Append(message{role: "tool", text: fmt.Sprintf("always allowing %s %q for %dh in this project (/grants to revoke)", req.Tool, pattern, standingGrantHours)})
+	m.chatLog.Append(message{role: "tool", text: fmt.Sprintf("always allowing %s for %dh in this project: %s (/grants to revoke)", req.Tool, standingGrantHours, patternLabel(pattern))})
 	return m.decideItem(req, true)
 }
 
