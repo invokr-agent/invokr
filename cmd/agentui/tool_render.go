@@ -327,12 +327,21 @@ func cappedLines(text string, width, maxLines int, style func(string) string) []
 		truncated, lines = len(lines)-maxLines, lines[:maxLines]
 	}
 	for i, l := range lines {
-		lines[i] = "    " + style(ansi.Truncate(l, max(1, width-4), "…"))
+		lines[i] = "    " + style(ansi.Truncate(expandTabs(l), max(1, width-4), "…"))
 	}
 	if truncated > 0 {
 		lines = append(lines, foldIndicator(truncated, width))
 	}
 	return lines
+}
+
+// expandTabs keeps the indentation of code: the highlighter drops tabs.
+func expandTabs(line string) string {
+	cells := strings.Split(line, "\t")
+	for i, cell := range cells[:len(cells)-1] {
+		cells[i] = cell + strings.Repeat(" ", tuikit.TabWidth-ansi.StringWidth(cell)%tuikit.TabWidth)
+	}
+	return strings.Join(cells, "")
 }
 
 func moreLines(n int) string {
