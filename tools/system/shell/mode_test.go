@@ -257,3 +257,9 @@ func TestPlanNamesItselfWhenAWriteIsBlocked(t *testing.T) {
 		t.Fatalf("the refusal does not name Plan mode: output %q, error %v", out, err)
 	}
 }
+
+func TestDiffExitOneIsAnAnswer(t *testing.T) {
+	if !benignExit("diff", 1) || benignExit("diff", 2) || benignExit("go", 1) {
+		t.Fatal("exit 1 of diff means the files differ; other failures must stay flagged")
+	}
+}

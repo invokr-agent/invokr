@@ -646,9 +646,9 @@ func dispatchShellAudit(dispatcher events.Dispatcher, ctx context.Context, plan 
 }
 
 // benignExit reports whether a non-zero exit is an answer, not a failure:
-// grep and rg exit 1 for "no match", find exits 1 after printing what it
+// grep and rg exit 1 for "no match", diff and cmp for "they differ", find exits 1 after printing what it
 // could. Flagging those as tool failures taught the model a working search
 // was broken — and the ledger counted a non-failure as one.
 func benignExit(command string, code int) bool {
-	return code == 1 && (command == "grep" || command == "rg" || command == "find")
+	return code == 1 && slices.Contains([]string{"grep", "rg", "find", "diff", "cmp"}, command)
 }

@@ -1002,13 +1002,17 @@ func (m *model) helpHint() string {
 	if m.recordedWarning == "" {
 		return m.keyHints()
 	}
-	// The warning leads, and the key hints keep whatever room is left rather
-	// than vanishing until the next turn.
+	// The warning has its own line, so the key hints keep their full width;
+	// with the hints hidden both fit on one.
 	warning := m.recordedWarning
 	if ansi.StringWidth(warning) > m.mainWidth() {
 		warning = "! " + strings.TrimSpace(strings.SplitN(warning, " · ", 2)[0]) + " · Alt+R"
 	}
-	return ansi.Truncate(ui.Invokr.Warn.Render(warning)+"  "+m.keyHints(), m.mainWidth(), "…")
+	warning = ansi.Truncate(ui.Invokr.Warn.Render(warning), m.mainWidth(), "…")
+	if m.hintsCollapsed() {
+		return ansi.Truncate(warning+"  "+m.keyHints(), m.mainWidth(), "…")
+	}
+	return warning + "\n" + m.keyHints()
 }
 
 func (m *model) keyHints() string {
