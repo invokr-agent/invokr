@@ -551,6 +551,7 @@ func needsInvestigation(prompt string) bool {
 		}
 	}
 	for _, field := range strings.FieldsFunc(prompt, notTermRune) {
+		field = strings.TrimRight(field, ".") // the end of a sentence is no path
 		if len(field) > 3 && strings.ContainsAny(field, "./") {
 			return true
 		}

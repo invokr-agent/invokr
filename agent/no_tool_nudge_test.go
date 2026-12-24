@@ -141,6 +141,7 @@ func TestNoToolNudgeStandsDown(t *testing.T) {
 	}{
 		{"clarification question", "does go test pass?", "Which package should I check?"},
 		{"no path or command", "who wrote the go language?", "Google."},
+		{"full stop is no path", "What did we talk about? One sentence.", "Retry policies."},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
