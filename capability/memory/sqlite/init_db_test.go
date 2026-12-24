@@ -43,6 +43,31 @@ func TestInitDbAtPath_AppliesMigrationsAndCreatesRequiredTables(t *testing.T) {
 	}
 }
 
+// The integrity check must not run while another opener creates the schema.
+func TestInitDbAtPath_ConcurrentColdStarts(t *testing.T) {
+	for round := range 20 {
+		dbPath := filepath.Join(t.TempDir(), "memory.db")
+		start := make(chan struct{})
+		errs := make(chan error, 16)
+		for range cap(errs) {
+			go func() {
+				<-start
+				db, err := InitDbAtPath(dbPath)
+				if err == nil {
+					err = db.Close()
+				}
+				errs <- err
+			}()
+		}
+		close(start)
+		for range cap(errs) {
+			if err := <-errs; err != nil {
+				t.Errorf("round %d: %v", round, err)
+			}
+		}
+	}
+}
+
 func TestInitDbAtPath_MemoryDatabaseNeedsNoLockFile(t *testing.T) {
 	t.Chdir(t.TempDir())
 	db, err := InitDbAtPath(":memory:")
