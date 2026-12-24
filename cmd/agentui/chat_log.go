@@ -495,16 +495,28 @@ func (c *chatLog) applyTextEvent(ev events.Event) bool {
 	switch {
 	case ev.Type == events.EventReasoning && ev.Reasoning != nil:
 		c.appendReasoning(ev.Reasoning.Text)
-	case ev.Type == events.EventNotice && ev.Notice != nil && ev.Notice.Text == events.StreamRetryNotice:
-		c.noteStreamRetry()
 	case ev.Type == events.EventNotice && ev.Notice != nil:
-		c.Append(message{role: "tool", text: ev.Notice.Text})
+		c.appendNotice(ev.Notice.Text)
 	case ev.Type == events.EventSteered && ev.Notice != nil:
 		c.Append(message{role: "user", text: ev.Notice.Text})
 	default:
 		return false
 	}
 	return true
+}
+
+func (c *chatLog) appendNotice(text string) {
+	if text == events.StreamRetryNotice {
+		c.noteStreamRetry()
+		return
+	}
+	if strings.HasPrefix(text, events.LengthLimitNotice) {
+		c.dropPartialReply()
+		if last := c.Last(); last != nil && last.role == "tool" && strings.HasPrefix(last.text, events.LengthLimitNotice) {
+			c.messages = c.messages[:len(c.messages)-1] // the new line counts the old one
+		}
+	}
+	c.Append(message{role: "tool", text: text})
 }
 
 // appendReasoning adds a step's reasoning in full. It arrives once the reply is
@@ -520,9 +532,7 @@ func (c *chatLog) appendReasoning(text string) {
 // partial reply is dropped, since the retry streams a fresh one, and a single
 // line counts the retries instead of one line per attempt.
 func (c *chatLog) noteStreamRetry() {
-	if last := c.Last(); last != nil && last.role == "assistant" && last.streaming {
-		c.messages = c.messages[:len(c.messages)-1]
-	}
+	c.dropPartialReply()
 	if last := c.Last(); last != nil && last.role == "tool" && strings.HasPrefix(last.text, streamRetryLine) {
 		last.retries++
 		last.text = fmt.Sprintf("%s (%d)", streamRetryLine, last.retries)
@@ -530,6 +540,26 @@ func (c *chatLog) noteStreamRetry() {
 		return
 	}
 	c.Append(message{role: "tool", text: streamRetryLine, retries: 1})
+}
+
+// keepCutReply keeps the last reply the output limit cut short: the closing
+// message was streamed behind it and would replace it.
+func (c *chatLog) keepCutReply(closing string) {
+	last := c.Last()
+	if last == nil || last.role != "assistant" || !last.streaming {
+		return
+	}
+	cut, ok := strings.CutSuffix(last.text, closing)
+	if cut = strings.TrimSpace(cut); ok && cut != "" && !strings.Contains(closing, cut) {
+		last.text, last.streaming = cut, false
+		last.version++
+	}
+}
+
+func (c *chatLog) dropPartialReply() {
+	if last := c.Last(); last != nil && last.role == "assistant" && last.streaming {
+		c.messages = c.messages[:len(c.messages)-1]
+	}
 }
 
 const streamRetryLine = "reply cut off · retrying"

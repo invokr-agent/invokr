@@ -189,6 +189,10 @@ type Bus interface {
 // cut short and the turn is re-issued; the TUI drops the partial reply on it.
 const StreamRetryNotice = "stream cut short; re-issuing the turn"
 
+// LengthLimitNotice opens every notice about a reply that hit the output limit
+// and is asked for again; the TUI drops the partial reply on it.
+const LengthLimitNotice = "output limit reached"
+
 // Notice dispatches a notice event carrying text, stamped with the current
 // time and the given session identifiers. It is a no-op when d is nil.
 func Notice(ctx context.Context, d Dispatcher, sessionID, parentSessionID, text string) {

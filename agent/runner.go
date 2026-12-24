@@ -692,7 +692,7 @@ func (r *Runner) stopAfterTurn(state *runState, completion completionOutput, res
 // usable call. A tool that ran and failed remains an ordinary recoverable turn.
 func lengthRetryExhausted(completion completionOutput, result turnResult) (string, bool) {
 	if completion.lengthExhausted {
-		return "output limit reached after length retries", true
+		return events.LengthLimitNotice + " after length retries", true
 	}
 	if completion.lengthRetried && !completion.parseRecovered && hasParseFailure(result.outcomes) {
 		return "the tool call made after the length retry was unusable", true

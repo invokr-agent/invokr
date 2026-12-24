@@ -759,6 +759,7 @@ func (m *model) updateResponse(msg responseMsg) (tea.Model, tea.Cmd) {
 	default:
 		m.usage = msg.usage
 		m.hasUsage = true
+		m.chatLog.keepCutReply(msg.text)
 		answer := message{role: "assistant", text: msg.text, meta: m.responseMeta(msg.usage)}
 		if last := m.chatLog.Last(); last != nil && last.role == "assistant" && last.streaming {
 			answer.id, answer.version = last.id, last.version+1
