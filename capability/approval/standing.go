@@ -163,6 +163,9 @@ func (s *Store) Add(g Grant) (Grant, error) {
 		g.CreatedAt = time.Now()
 	}
 	s.mu.Lock()
+	if g.Scope == ScopeWorkspace {
+		g.Workspace = cmp.Or(g.Workspace, s.workspace)
+	}
 	if err := s.validate(&g); err != nil {
 		s.mu.Unlock()
 		return Grant{}, err

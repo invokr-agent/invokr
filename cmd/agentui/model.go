@@ -638,7 +638,7 @@ func (m *model) alwaysAllowSelected() (tea.Model, tea.Cmd) {
 	req := items[m.approvals.cursor].Pending.Request
 	pattern, err := grantPattern(req)
 	if err == nil {
-		_, err = m.grants.Add(approval.Grant{Tool: req.Tool, Tier: req.Tier, ArgPattern: pattern, Scope: approval.ScopeGlobal,
+		_, err = m.grants.Add(approval.Grant{Tool: req.Tool, Tier: req.Tier, ArgPattern: pattern, Scope: approval.ScopeWorkspace,
 			ExpiresAt: time.Now().Add(standingGrantHours * time.Hour), Reason: "always-allowed from the approval queue"})
 	}
 	if err != nil {
@@ -646,7 +646,7 @@ func (m *model) alwaysAllowSelected() (tea.Model, tea.Cmd) {
 		m.syncChatViewport(true)
 		return m, nil
 	}
-	m.chatLog.Append(message{role: "tool", text: fmt.Sprintf("always allowing %s %q for %dh (/grants to revoke)", req.Tool, pattern, standingGrantHours)})
+	m.chatLog.Append(message{role: "tool", text: fmt.Sprintf("always allowing %s %q for %dh in this project (/grants to revoke)", req.Tool, pattern, standingGrantHours)})
 	return m.decideSelectedItem(true)
 }
 

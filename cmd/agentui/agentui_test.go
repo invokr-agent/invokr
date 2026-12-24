@@ -352,7 +352,7 @@ func TestApprovalPanelRendersFieldGridAndDimNeighbours(t *testing.T) {
 	if !strings.Contains(plain, "Y yes all") {
 		t.Fatalf("a queue of two lacks yes-to-all:\n%s", plain)
 	}
-	if !strings.Contains(plain, `a always "git clean *"`) {
+	if !strings.Contains(plain, "a always for 24h, this project: git clean *") {
 		t.Fatalf("panel missing the always-allow affordance:\n%s", plain)
 	}
 	assertLinesWithinWidth(t, panel, width)
@@ -364,6 +364,7 @@ func TestAlwaysAllowGrantsTheSubjectThenApproves(t *testing.T) {
 	broker := approval.NewBroker()
 	m := newTestModelWithQueue(ctx, broker)
 	m.grants = approval.NewStore(filepath.Join(t.TempDir(), "grants.json"))
+	m.grants.SetWorkspace("/repo/a")
 
 	done := make(chan approval.Decision, 1)
 	go func() {
@@ -385,6 +386,13 @@ func TestAlwaysAllowGrantsTheSubjectThenApproves(t *testing.T) {
 	}
 	if grants[0].Tool != "shell" || grants[0].ArgPattern != "git clean *" {
 		t.Fatalf("grant = %+v, want it bound to the pattern derived from the subject", grants[0])
+	}
+	if _, ok := m.grants.Match(approval.Request{Tool: "shell", Tier: "code_execution", Subject: "git clean -fd"}); !ok {
+		t.Fatal("the grant does not apply in its own project")
+	}
+	m.grants.SetWorkspace("/repo/b")
+	if _, ok := m.grants.Match(approval.Request{Tool: "shell", Tier: "code_execution", Subject: "git clean -fd"}); ok {
+		t.Fatal("always-allow reached another project")
 	}
 }
 

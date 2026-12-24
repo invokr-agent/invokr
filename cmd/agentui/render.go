@@ -455,11 +455,10 @@ func renderApprovalQueuePanel(items []approval.QueueItem, cursor int, expanded b
 	bindings := []key.Binding{keys.ApproveItem}
 	if pattern, err := grantPattern(items[min(cursor, len(items)-1)].Pending.Request); err == nil {
 		always := keys.AlwaysAllow
-		label := fmt.Sprintf("always %q", pattern)
 		if strings.HasPrefix(pattern, "sha256:") {
-			label = "always (this exact code)"
+			pattern = "this exact code"
 		}
-		always.SetHelp("a", label)
+		always.SetHelp("a", fmt.Sprintf("always for %dh, this project: %s", standingGrantHours, strutil.OneLine(pattern)))
 		bindings = append(bindings, always)
 	}
 	bindings = append(bindings, keys.DenyItem, keys.ExpandItem)
@@ -470,6 +469,7 @@ func renderApprovalQueuePanel(items []approval.QueueItem, cursor int, expanded b
 		bindings = append(bindings, keys.PageUp, keys.PageDn)
 	}
 	hints.ShortSeparator = "  "
+	hints.SetWidth(0) // wrapped below: a cut line would hide a decision key
 	b.WriteString("\n" + wrapText(hints.ShortHelpView(bindings), inner))
 	box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(ui.Invokr.Palette.Yellow).Padding(0, 1).Width(max(20, width-2))
 	return box.Render(b.String())
