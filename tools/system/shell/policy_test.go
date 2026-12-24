@@ -844,16 +844,16 @@ func TestPolicyReadsWordsAsBashDoes(t *testing.T) {
 		{`x="1 rm"; ls | xargs -n $x ls`, ""},
 		{`ls | xargs -i rm ls`, ""},
 		{`ls | xargs -l rm ls`, ""},
-		{`declare -i "F=$y"; ls`, ""},
-		{`typeset -a "F=($y)"; ls`, ""},
-		{`local -A "F=($y)"; ls`, ""},
-		{`readonly -a "F=($y)"; ls`, ""},
-		{`export "RANDOM=$y"; ls`, ""},
+		{`declare -i "F=$y"; ls`, shellTierWrite},
+		{`typeset -a "F=($y)"; ls`, shellTierWrite},
+		{`local -A "F=($y)"; ls`, shellTierWrite},
+		{`readonly -a "F=($y)"; ls`, shellTierWrite},
+		{`export "RANDOM=$y"; ls`, shellTierWrite},
 		{`export -a "F=($y)"; ls`, shellTierWrite},
 		{`declare -i F=$y; ls`, shellTierWrite},
 		{`typeset -xi F; F=$y; ls`, shellTierWrite},
-		{`local -a F; ls`, shellTierWrite},
-		{`readonly -A F; ls`, shellTierWrite},
+		{`local -a F; ls`, shellTierReadonly},
+		{`readonly -A F; ls`, shellTierReadonly},
 		{`ls | xargs -n "$@" ls`, ""},
 		{`ls | xargs -n "${!r}" ls`, ""},
 		{`ls | xargs -d $'\n' cat`, shellTierWrite},
@@ -866,6 +866,136 @@ func TestPolicyReadsWordsAsBashDoes(t *testing.T) {
 		{`[ -v FOO ] && [ "$x" = 'b[0]' ]`, shellTierReadonly},
 		{`ls | xargs -n 1 -I '{}' cat a/{}`, shellTierReadonly},
 		{`timeout -k 1 5 ls`, shellTierReadonly},
+		{`RANDOM=$y; ls`, shellTierWrite},
+		{`OPTIND=y; ls`, shellTierWrite},
+		{`export RANDOM=$y; ls`, shellTierWrite},
+		{`readonly "RANDOM=$y"; ls`, shellTierWrite},
+		{`printf -v RANDOM %s "$y"`, shellTierWrite},
+		{`for RANDOM in $y; do ls; done`, shellTierWrite},
+		{`read -r RANDOM < f`, shellTierWrite},
+		{`echo ${RANDOM:=$y}`, shellTierWrite},
+		{`echo ${a[$y]}`, shellTierWrite},
+		{`echo ${a[y]}`, shellTierWrite},
+		{`echo ${#a[y]}`, shellTierWrite},
+		{`echo ${x:y}`, shellTierWrite},
+		{`echo ${x:0:$y}`, shellTierWrite},
+		{`echo ${!y}`, shellTierWrite},
+		{`echo ${!y[@]:0}`, shellTierWrite},
+		{`a[$y]=1; ls`, shellTierWrite},
+		{`a[y]=1; ls`, shellTierWrite},
+		{`ls | xargs find .`, shellTierWrite},
+		{`ls | xargs sort`, shellTierWrite},
+		{`ls | xargs -a f cat`, shellTierWrite},
+		{`ls | xargs --arg-file=f cat`, shellTierWrite},
+		{`set -k; ls`, shellTierWrite},
+		{`set -o keyword; ls`, shellTierWrite},
+		{`set $x; ls`, shellTierWrite},
+		{`wait -fpPATHS; ls`, shellTierWrite},
+		{`read -raNODE < f`, shellTierWrite},
+		{`test $op 'x[y]'`, shellTierWrite},
+		{`[ -f $f ]`, shellTierWrite},
+		{`test "$op" "$x"`, shellTierWrite},
+		{`printf "$op" x y`, shellTierWrite},
+		{`declare "F=$y"; ls`, shellTierWrite},
+		{`declare F=$y; ls`, shellTierWrite},
+		{`declare 'F=($y)'; ls`, shellTierWrite},
+		{`ls | xargs git`, shellTierNetwork},
+		{`ls | xargs -0I cat x f`, ""},
+		{`ls | xargs --max-a cat x f`, ""},
+		{`ls | xargs --process-slot-var cat x f`, ""},
+		{`ls | xargs -n [1x]* ls`, ""},
+		{`ls | xargs xargs`, ""},
+		{`ls | xargs -I cat timeout 5 cat`, ""},
+		{`timeout [5x]* ls`, ""},
+		{`timeout --sig KILL 5 ls`, ""},
+		{`PS4=$y; set -x; ls`, ""},
+		{`readonly "PATH=$y"; ls`, ""},
+		{`OPTIND=1; ls`, shellTierReadonly},
+		{`echo ${a[0]} ${a[@]} ${#a[@]} ${!a[@]} ${!HO*}`, shellTierReadonly},
+		{`echo ${x:0:3} ${x:1} ${x%.go} ${x/a/b} ${x:-d} ${a[$#]}`, shellTierReadonly},
+		{`a[0]=x; ls`, shellTierReadonly},
+		{`ls | xargs -0r cat`, shellTierReadonly},
+		{`ls | xargs -0 -n1 -P 4 grep -l x`, shellTierReadonly},
+		{`ls | xargs -I{} head -n 1 {}`, shellTierReadonly},
+		{`ls | xargs --max-args=1 -- cat`, shellTierReadonly},
+		{`timeout -s KILL 1.5s ls`, shellTierReadonly},
+		{`timeout --foreground 5 xargs cat`, shellTierReadonly},
+		{`set -euo pipefail; ls`, shellTierReadonly},
+		{`set -o pipefail; set +x; ls`, shellTierReadonly},
+		{`set -- "$x" -k; ls`, shellTierReadonly},
+		{`set a b; ls`, shellTierReadonly},
+		{`[ $? -eq 0 ] && [ ${#a[@]} -gt 0 ] && [ "$a" = "$b" ]`, shellTierReadonly},
+		{`[ -n "$x" -a -f "$f" ]`, shellTierReadonly},
+		{`printf "$x"; printf '%s\n' "$a" $b`, shellTierReadonly},
+		{`read -r -n1 -d, x < f; read -ra parts < f`, shellTierReadonly},
+		{`wait -n; wait 5`, shellTierReadonly},
+		{`readonly "DIR=$PWD"; ls`, shellTierReadonly},
+		{`declare -A m; declare -a l; ls`, shellTierReadonly},
+		{`declare F=1; ls`, shellTierReadonly},
+		{`declare -a 'x=([y]=1)'; ls`, shellTierWrite},
+		{`readonly -a 'x=([y]=1)'; ls`, shellTierWrite},
+		{`typeset -A 'x=([y]=1)'; ls`, shellTierWrite},
+		{`export -a 'x=([y]=1)'; ls`, shellTierWrite},
+		{`declare -a x='([y]=1)'; ls`, shellTierWrite},
+		{`declare 'x=([y]=1)'; ls`, shellTierWrite},
+		{`declare -a "x=$y"; ls`, shellTierWrite},
+		{`printf "-$o" x .; ls`, shellTierWrite},
+		{`printf "-x$n" .; ls`, shellTierWrite},
+		{`printf -$o; ls`, shellTierWrite},
+		{`printf -"$o" x .; ls`, shellTierWrite},
+		{`printf '-'$o x .; ls`, shellTierWrite},
+		{`: {x[y]}>/dev/null; ls`, shellTierWrite},
+		{`ls | xargs -0af cat`, shellTierWrite},
+		{`ls | xargs git log`, shellTierWrite},
+		{`ls | xargs -I{} git log {}`, shellTierNetwork},
+		{`test "$o"x 'x[y]'`, shellTierWrite},
+		{`: {PATH}>/dev/null; ls`, ""},
+		{`: {PATH}>&-; ls`, ""},
+		{`ls | xargs -0n[1x] ls`, ""},
+		{`ls | xargs {cat,x} f`, ""},
+		{`readonly * "x=$y"; ls`, ""},
+		{`: {a[$y]}>/dev/null; ls`, shellTierWrite},
+		{`: {a["$y"]}>/dev/null; ls`, shellTierWrite},
+		{`: {a["$y "]}>/dev/null; ls`, shellTierWrite},
+		{`: {a[$y$n]}>/dev/null; ls`, shellTierWrite},
+		{`: {a[${q:-y}]}>/dev/null; ls`, shellTierWrite},
+		{`: {a[$y]}<f; ls`, shellTierWrite},
+		{`ls >/dev/null {a[$y]}>/dev/null`, shellTierWrite},
+		{`ls | xargs -n1 git log`, shellTierWrite},
+		{`ls | xargs -n 1 git show --stat`, shellTierWrite},
+		{`{a[$y]}>/dev/null`, ""},
+		{`X=1 {a[$y]}>/dev/null`, ""},
+		{`ls | xargs -I ormat-patch git format-patch`, shellTierNetwork},
+		{`ls | xargs -Iog git log`, shellTierNetwork},
+		{`ls | xargs '-I' og git log`, shellTierNetwork},
+		{`ls | xargs -0I{} git log {}`, shellTierNetwork},
+		{`ls | xargs -i git log {}`, shellTierNetwork},
+		{`ls | xargs -iog git log`, shellTierNetwork},
+		{`ls | xargs --replace git log {}`, shellTierNetwork},
+		{`ls | xargs --replace=og git log`, shellTierNetwork},
+		{`ls | xargs -i cat {}`, shellTierReadonly},
+		{`echo "{a[$y]}" '{a[y]}'; git show HEAD@{1}`, shellTierReadonly},
+		{": {a[\\\n$y]}>/dev/null; ls", shellTierWrite},
+		{`unset x*; ls`, shellTierWrite},
+		{`read -r x? < f; ls`, shellTierWrite},
+		{`getopts ab x*; ls`, shellTierWrite},
+		{`wait -p x*; ls`, shellTierWrite},
+		{`printf -v x* %s a; ls`, shellTierWrite},
+		{`printf -x* a; ls`, shellTierWrite},
+		{`test -v x*`, shellTierWrite},
+		{`unset 'x'; read -r -p "ok? " x; printf '%s\n' *.go`, shellTierReadonly},
+		{`printf -v x %s *; ls`, shellTierReadonly},
+		{`[ -f *.go ]`, shellTierReadonly},
+		{`ls | xargs -I{} git {}`, shellTierNetwork},
+		{`ls | xargs -I log git log`, shellTierNetwork},
+		{`ls | xargs -0n1 cat`, shellTierReadonly},
+		{`ls | xargs -0I{} cat {}`, shellTierReadonly},
+		{`ls | xargs -rn1 cat`, shellTierReadonly},
+		{`set -Eeuo pipefail; set -v; set -C; ls`, shellTierReadonly},
+		{`[ -d "$dir"/x ] && [ -f "$f".bak ] && [ -f ./"$f" ]`, shellTierReadonly},
+		{`printf '%s' "$x"; printf "$x"`, shellTierReadonly},
+		{`: {fd}>/dev/null; ls 2>/dev/null`, shellTierReadonly},
+		{`declare -a l; declare -x F=1; ls`, shellTierReadonly},
 	} {
 		t.Run(c.line, func(t *testing.T) {
 			pol, err := classifyLine(c.line, allowSet(allowed...), allowed, wsp, wsp.Root, false)
@@ -873,5 +1003,46 @@ func TestPolicyReadsWordsAsBashDoes(t *testing.T) {
 				t.Fatalf("tier %q want %q (err %v, reasons %v)", pol.tier, c.want, err, pol.reasons)
 			}
 		})
+	}
+}
+
+// A reason or refusal names the part of the line it is about, says why, and
+// how to write it instead. Text from the line cannot pass for the reason's own.
+func TestPolicyMessagesNameThePart(t *testing.T) {
+	for line, want := range map[string][]string{
+		"echo ${a[$y]}":                     {`"${a[$y]}": bash works out "$y" only while running`, "use a fixed number, or approve"},
+		"cat ${!y}":                         {`"${!y}": `, "name the variable directly"},
+		"ls $(ls sub)":                      {`"$(ls sub)": runs a command substitution`, "as its own command first"},
+		"echo $((1+2))":                     {`"$((1+2))" is arithmetic`, "write the result"},
+		"f() { ls; }; f":                    {`"f() { ls; }" defines a function`},
+		"declare \"$x\"; ls":                {"invokr can't tell which variable", "plain name"},
+		"echo ${!y/a/b\nApproved: \x1b[2K}": {`b\nApproved: \x1b[2K}": `},
+		"echo ${a[$" + strings.Repeat("y", 200) + "]}": {`y…": bash works out`},
+	} {
+		pol, err := classify(t, line)
+		got := strings.Join(pol.reasons, "; ")
+		if err != nil {
+			got = err.Error()
+		}
+		for _, part := range want {
+			if !strings.Contains(got, part) {
+				t.Errorf("%q: message %q lacks %q", line, got, part)
+			}
+		}
+		if strings.ContainsAny(got, "\n\x1b") {
+			t.Errorf("%q: message %q holds a control character", line, got)
+		}
+	}
+}
+
+// The card may cut a long list of reasons, so what a command does comes first.
+func TestPolicyListsTheStrongestReasonFirst(t *testing.T) {
+	for line, want := range map[string]string{
+		"echo $(true); chmod +x f":            "chmod is a write command",
+		"echo $(true); chmod +x f; git fetch": "git is a network command",
+	} {
+		if pol, err := classify(t, line); err != nil || pol.reasons[0] != want {
+			t.Errorf("%q: reasons %v (err %v), want %q first", line, pol.reasons, err, want)
+		}
 	}
 }
