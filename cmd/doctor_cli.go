@@ -75,10 +75,19 @@ func runChecks(ctx context.Context, cfg config.AppConfig) []checkResult {
 		checkInterpreters(cfg.Toolbox), checkShellAllowlist(cfg.Shell, "."), checkMemoryModels(cfg.Memory.Zerfoo), checkMCPServers(cfg.MCP), checkLanguageServers(cfg.LSP)}
 }
 
+// optionalChecks probe things invokr runs without. A failure among them is
+// still a failure and stays with the required checks.
+var optionalChecks = []string{"sandbox", "crontab", "git", "interpreters", "shell allowlist", "memory models", "mcp", "lsp"}
+
 func renderChecks(out io.Writer, results []checkResult) error {
 	style := newRenderer(out)
 	failed := 0
-	for _, r := range results {
+	optional := func(r checkResult) bool { return r.status != "fail" && slices.Contains(optionalChecks, r.name) }
+	required := slices.DeleteFunc(slices.Clone(results), optional)
+	for i, r := range append(slices.Clip(required), slices.DeleteFunc(slices.Clone(results), func(r checkResult) bool { return !optional(r) })...) {
+		if i == len(required) {
+			_, _ = fmt.Fprintln(out, "\n"+style.muted("optional: invokr works without these"))
+		}
 		_, _ = fmt.Fprintf(out, "%s  %-13s  %s\n", doctorStatus(style, r.status), r.name, r.detail)
 		if r.status != "ok" && r.remedy != "" {
 			_, _ = fmt.Fprintf(out, "        %s %s\n", style.muted("remedy:"), r.remedy)

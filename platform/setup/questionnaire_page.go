@@ -32,7 +32,8 @@ func runQuestionnairePage(in io.Reader, out io.Writer, answers Answers, homeDisp
 	more := false
 	steps := setupSteps("setup", huh.NewGroup(
 		huh.NewInput().Title("LLM provider base URL").
-			Description("An OpenAI-compatible endpoint, e.g. http://localhost:8080/v1.").Value(&answers.ProviderBaseURL),
+			Description("An OpenAI-compatible endpoint, e.g. http://localhost:8080/v1.").
+			Validate(validBaseURL).Value(&answers.ProviderBaseURL),
 		huh.NewSelect[string]().Title("Default model").Inline(true).
 			OptionsFunc(func() []huh.Option[string] { return probe.options(answers.ProviderBaseURL, &answers.Model) }, &answers.ProviderBaseURL).
 			DescriptionFunc(func() string { return probe.status(answers.ProviderBaseURL) }, &answers.ProviderBaseURL).
@@ -134,9 +135,8 @@ func (p *modelProbe) options(baseURL string, chosen *string) []huh.Option[string
 }
 
 func (p *modelProbe) status(baseURL string) string {
-	const fix = " Fix the URL above, or keep this and set the model later with `invokr config`."
-	parsed, parseErr := url.Parse(strings.TrimSpace(baseURL))
-	if parseErr != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+	const fix = " Fix the URL above, or keep this and run `invokr setup` again later."
+	if err := validBaseURL(baseURL); err != nil {
 		return "Type a full URL above, starting with http:// or https://, to list its models."
 	}
 	result := p.get(baseURL)
@@ -144,7 +144,7 @@ func (p *modelProbe) status(baseURL string) string {
 	case inference.IsKind(result.err, inference.KindTransport):
 		// No reply was ever in flight here, so any transport failure means
 		// the server could not be reached.
-		return fmt.Sprintf("Can't reach the model server at %s. Is it running?", parsed.Host) + fix
+		return fmt.Sprintf("Can't reach the model server at %s. Is it running?", strings.TrimSpace(baseURL)) + fix
 	case errors.Is(result.err, context.DeadlineExceeded):
 		return fmt.Sprintf("No answer from the server within %s.", modelListTimeout) + fix
 	case result.err != nil:
@@ -153,6 +153,14 @@ func (p *modelProbe) status(baseURL string) string {
 		return "The server lists no models; invokr will use whatever it serves."
 	}
 	return fmt.Sprintf("%d model(s) from the server · ←/→ to choose", len(result.models))
+}
+
+func validBaseURL(value string) error {
+	parsed, err := url.Parse(strings.TrimSpace(value))
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return errors.New("not a server address: type a full URL, e.g. http://localhost:8080")
+	}
+	return nil
 }
 
 // listModels is the probe behind the select; tests replace it.

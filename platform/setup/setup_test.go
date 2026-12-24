@@ -398,8 +398,13 @@ func TestModelProbeSaysWhyTheListIsEmpty(t *testing.T) {
 	if options := probe.options("http://127.0.0.1:1", nil); len(options) != 1 || options[0].Value != keepDefaultModel {
 		t.Fatalf("expected only the default option, got %+v", options)
 	}
-	if status := probe.status("http://127.0.0.1:1"); !strings.Contains(status, "Can't reach the model server at 127.0.0.1:1") {
+	if status := probe.status("http://127.0.0.1:1"); !strings.Contains(status, "Can't reach the model server at http://127.0.0.1:1") {
 		t.Fatalf("unreachable status = %q", status)
+	}
+	for value, valid := range map[string]bool{"not a url": false, "localhost:8080": false, "http://localhost:8080": true, " https://host/v1 ": true} {
+		if err := validBaseURL(value); (err == nil) != valid {
+			t.Errorf("validBaseURL(%q) = %v", value, err)
+		}
 	}
 	if status := probe.status("localhost:8080"); !strings.Contains(status, "starting with http://") {
 		t.Fatalf("partial URL status = %q", status)
