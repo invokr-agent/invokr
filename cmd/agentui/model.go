@@ -484,6 +484,9 @@ func (m *model) updateOverlayKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	if cmd, handled := m.updateSkillPickerKey(msg); handled {
 		return cmd, true
 	}
+	if cmd := m.attachCompletedImage(msg); cmd != nil {
+		return cmd, true
+	}
 	handled := m.updateModelPickerKey(msg) || m.updateCompletionKey(msg) || m.updateViewSwitchKey(msg) || m.updateChatViewportKey(msg)
 	return nil, handled
 }
@@ -1253,7 +1256,9 @@ func (m *model) busy() bool { return m.sending || m.compacting }
 func (m *model) queueWhileBusy(text string) tea.Cmd {
 	m.queued = append(m.queued, text)
 	m.appendHistory(text)
-	if m.sending {
+	// Only text can join a running turn: a prompt with an image, and those
+	// behind it, wait for the turn to end.
+	if m.sending && !m.imageQueued() {
 		m.steer(text)
 	}
 	return nil
@@ -1276,8 +1281,7 @@ func (m *model) sendPrompt(text string) tea.Cmd {
 
 	sendCtx, cancel := context.WithCancel(m.ctx)
 	m.cancelSend = cancel
-	images := m.images
-	m.images = nil
+	images := m.takeImages(text)
 	return tea.Batch(func() tea.Msg {
 		resp, err := m.send(sendCtx, text, images)
 		return responseMsg{text: resp.Message, usage: resp.Usage, failures: resp.ToolFailures, evidence: resp.ExecutionEvidence, err: err}

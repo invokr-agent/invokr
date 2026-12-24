@@ -58,6 +58,10 @@ execution). Neither combines with `--mode`. A refused call is reported once,
 with the flag that allows it, and the run exits non-zero. `jobs add` takes the same
 `--allow <tier>`/`--allow-all` flags.
 
+In the TUI, `@` and tab attach a file; an image is attached as
+`[image 1: name, size]`, as is one whose path you paste or drop, or one you
+paste from the clipboard with `ctrl+v`.
+
 In the TUI, batched approvals collect in one panel. Keys:
 `y` yes, `a` always, `n` no, `v` details, `Y` yes all, `N`/`esc` no all.
 `a` stores a standing grant for 24 hours in this project, so it also covers later calls.

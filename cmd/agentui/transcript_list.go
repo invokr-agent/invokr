@@ -72,7 +72,7 @@ var modeHints = map[approval.Mode]string{
 
 // startHints is what a new user needs to begin, shown until the first message.
 func (m *model) startHints() string {
-	hints := "Ask for a change, or try:  explain this project\n/  commands    @  attach a file    " + m.keys.Help.Help().Key + "  keys"
+	hints := "Ask for a change, or try:  explain this project\n/  commands    @  attach a file or image    " + m.keys.Help.Help().Key + "  keys"
 	if mode := modeHints[m.policy.Mode()]; mode != "" {
 		hints += "\n" + mode + "  " + m.keys.CycleMode.Help().Key + " changes the mode"
 	}
