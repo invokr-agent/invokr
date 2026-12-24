@@ -799,3 +799,35 @@ func TestVariableCommandNameRejectionTeachesLiteralPath(t *testing.T) {
 		t.Fatalf("err = %v, want the literal-path re-teach", err)
 	}
 }
+
+// Spellings bash reads differently from their source text. want "" is a
+// refusal; the read-only rows are ordinary lines that must not prompt.
+func TestPolicyReadsWordsAsBashDoes(t *testing.T) {
+	allowed := append([]string{"cut", "timeout", "xargs"}, testAllowed...)
+	wsp := workspace.Policy{Root: t.TempDir()}
+	for _, c := range []struct {
+		line string
+		want shellTier
+	}{
+		{`cat .\.\/outside`, shellTierWrite},
+		{`cat < "."\./outside`, shellTierWrite},
+		{`cd \/etc && cat passwd`, shellTierWrite},
+		{`git fet\ch`, shellTierNetwork},
+		{`declare -x "LD_PRELOAD=x"; ls`, ""},
+		{`export FOO=1 'BASH_ENV'=x; ls`, ""},
+		{`wc -L../x`, shellTierWrite},
+		{`grep "a\/b" f`, shellTierReadonly},
+		{`grep "\.go$" f`, shellTierReadonly},
+		{`grep -E 'a{1,3}' f`, shellTierReadonly},
+		{`git show HEAD@{1}`, shellTierReadonly},
+		{`find . -name '*.{go,md}'`, shellTierReadonly},
+		{`export FOO="$x"; ls`, shellTierReadonly},
+	} {
+		t.Run(c.line, func(t *testing.T) {
+			pol, err := classifyLine(c.line, allowSet(allowed...), allowed, wsp, wsp.Root, false)
+			if (err != nil) != (c.want == "") || pol.tier != c.want {
+				t.Fatalf("tier %q want %q (err %v, reasons %v)", pol.tier, c.want, err, pol.reasons)
+			}
+		})
+	}
+}
