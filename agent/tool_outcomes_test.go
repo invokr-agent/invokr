@@ -133,6 +133,9 @@ func TestNativeParseFailureLedger(t *testing.T) {
 			if result.toolCallCount != tt.wantCalls || len(result.outcomes) != 1 || result.outcomes[0].Kind != tt.wantKind || result.outcomes[0].Tool != tt.wantTool {
 				t.Fatalf("result = %#v", result)
 			}
+			if shown := processor.evidence.Snapshot(); len(shown) != tt.wantCalls {
+				t.Fatalf("events for %d calls, want %d", len(shown), tt.wantCalls)
+			}
 		})
 	}
 }

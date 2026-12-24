@@ -33,6 +33,11 @@ func (m *model) updateFocusKey(msg tea.KeyPressMsg) bool {
 		}
 		return false
 	}
+	if msg.Text != "" && msg.Text != " " { // typing goes on in the prompt, with no letter lost
+		m.focusMode = false
+		m.syncChatViewport(false)
+		return false
+	}
 	switch {
 	case key.Matches(msg, m.keys.FocusTranscript), key.Matches(msg, m.keys.Interrupt):
 		m.focusMode = false

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/invokr-agent/invokr/support/strutil"
 	"github.com/invokr-agent/invokr/surface/ui"
 	toolcore "github.com/invokr-agent/invokr/tools/core"
 
@@ -138,7 +139,8 @@ func renderToolLine(lead, name, preview, trailing string, state toolStatus) stri
 // right-aligned to the pane's edge. Before the redesign every part of the line
 // shared one Muted (or Danger) style and the metadata trailed inline.
 func renderToolLineWidth(lead, name, preview, trailing string, state toolStatus, width int) string {
-	g := glyphFor(name)
+	preview, trailing = strutil.VisibleControls(preview), strutil.VisibleControls(trailing)
+	g := glyphFor(strutil.VisibleControls(name))
 	head := statusStyle(state).Render(lead) + " " + ui.Invokr.Muted.Render(g.icon) + " " + ui.Invokr.Text.Render(fmt.Sprintf("%-*s", verbWidth, g.verb))
 	meta := metaStyle(state).Render(trailing)
 	if width <= 0 {

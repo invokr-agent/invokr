@@ -478,14 +478,14 @@ func sandboxEnv(plan preparedShellCommand, sb sandbox.Plan) []string {
 // perLine reports a specific line's network posture instead of the default.
 func sandboxConfinement(perLine, network bool) string {
 	if sandbox.Available() {
-		state := "network isolated by default; network-tier or operator-allowed lines use the host network"
 		if perLine {
-			state = "network isolated"
+			state := "has no network"
 			if network {
-				state = "host network available"
+				state = "can use the network"
 			}
+			return "can write in this project, its Git directory, and scratch and cache directories, and " + state
 		}
-		return "sandboxed: writable workspace roots, task scratch, selected caches and Git directories; " + state
+		return "sandboxed: writable workspace roots, task scratch, selected caches and Git directories; network isolated by default; network-tier or operator-allowed lines use the host network"
 	}
 	if sandbox.AllowUnsandboxed() {
 		return "runs UNSANDBOXED on the host: namespace sandboxing is unavailable and " + sandbox.AllowUnsandboxedEnv + "=1 is set"

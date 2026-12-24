@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -58,14 +59,12 @@ type model struct {
 	overlay    tuikit.Overlay
 	usagePanel usagePanel
 	toolDialog toolDialog
-	// pendingToolSuggestion names a toolbox tool to offer after this drain;
-	// toolSuggested keeps each offer to once per session.
-	pendingToolSuggestion string
-	toolSuggested         map[string]bool
-	settings              settingsPanel
-	chat                  tuikit.MemoList
-	help                  help.Model
-	input                 textarea.Model
+	// toolSuggested keeps each offer of a toolbox tool to once per session.
+	toolSuggested map[string]bool
+	settings      settingsPanel
+	chat          tuikit.MemoList
+	help          help.Model
+	input         textarea.Model
 	// images are attached to the next submitted prompt.
 	images     []inference.ContentBlock
 	spinner    spinner.Model
@@ -97,6 +96,7 @@ type model struct {
 	quitArmed       time.Time
 	usage           turn.TokenUsage
 	hasUsage        bool
+	resumed         bool // an earlier conversation is loaded; its size is unknown until a reply
 	notify          notifier
 	lastPending     int
 	// focusMode is the transcript-focus (fold) mode; focusMsg is the message
@@ -175,6 +175,7 @@ func newModelWithCommands(ctx context.Context, session turn.Session, commands Co
 		toolEvents:    toolEvents,
 		toolSuggested: map[string]bool{},
 		approvalQueue: approvalQueue,
+		approvals:     approvalPanel{now: time.Now},
 		commands:      commands,
 		policy:        approval.NewPolicy(approval.Manual, false),
 		chatLog:       newChatLog(progressModeFromEnv()),
@@ -404,6 +405,7 @@ func (m *model) updateReadlineKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool
 }
 
 func (m *model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	m.approvals.Press(msg, m.decides(msg))
 	if key.Matches(msg, m.keys.Quit) {
 		m.selection.Clear()
 		return m.handleInterrupt()
@@ -482,6 +484,9 @@ func (m *model) updateOverlayKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	if cmd, handled := m.updateSkillPickerKey(msg); handled {
 		return cmd, true
 	}
+	if cmd := m.attachCompletedImage(msg); cmd != nil {
+		return cmd, true
+	}
 	handled := m.updateModelPickerKey(msg) || m.updateCompletionKey(msg) || m.updateViewSwitchKey(msg) || m.updateChatViewportKey(msg)
 	return nil, handled
 }
@@ -539,35 +544,51 @@ func (m *model) updatePendingQueueKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, 
 		m.syncChatViewport(true)
 		return m, nil, true
 	}
+	if !m.approvals.settled && m.decides(msg) {
+		return m, nil, true
+	}
 	return m.updateQueueKey(msg)
+}
+
+func (m *model) decides(msg tea.KeyPressMsg) bool {
+	return m.pendingApprovals() > 0 && key.Matches(msg, m.keys.ApproveItem, m.keys.AlwaysAllow, m.keys.ApproveAll, m.keys.DenyItem, m.keys.DenyAll)
 }
 
 // updateQueueKey handles the approval queue's own keys, reporting whether it
 // consumed the keypress. An unconsumed key falls through to the normal input
 // handling in updateKey.
 func (m *model) updateQueueKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
-	if m.approvals.expanded && m.updateApprovalDetailKey(msg) {
+	items := m.approvalQueue.Snapshot()
+	shown, ok := m.approvals.Shown(items)
+	drawn := m.approvals.drawn // before the redraw in updateChatViewportKey
+	if ok && m.updateApprovalDetailKey(msg, shown) {
 		m.syncChatViewport(true)
 		return m, nil, true
 	}
 	if m.updateChatViewportKey(msg) {
 		return m, nil, true
 	}
+	if !ok || m.userScrolled { // not in view, or decided elsewhere: the key only brings the panel into view
+		m.userScrolled = false
+		m.approvals.wait(textSettle)
+		m.syncChatViewport(true)
+		return m, nil, true
+	}
 	switch {
 	case key.Matches(msg, m.keys.QueueUp):
-		m.approvals.Up()
+		m.approvals.Move(-1, items)
 	case key.Matches(msg, m.keys.QueueDown):
-		m.approvals.Down(m.approvalQueue.Len())
+		m.approvals.Move(1, items)
 	case key.Matches(msg, m.keys.ExpandItem):
 		m.approvals.Toggle()
 	case key.Matches(msg, m.keys.ApproveItem, m.keys.DenyItem):
-		updated, cmd := m.decideSelectedItem(key.Matches(msg, m.keys.ApproveItem))
+		updated, cmd := m.decideItem(shown, key.Matches(msg, m.keys.ApproveItem))
 		return updated, cmd, true
 	case key.Matches(msg, m.keys.AlwaysAllow):
-		updated, cmd := m.alwaysAllowSelected()
+		updated, cmd := m.alwaysAllow(shown)
 		return updated, cmd, true
 	case key.Matches(msg, m.keys.ApproveAll, m.keys.DenyAll):
-		updated, cmd := m.decideAll(key.Matches(msg, m.keys.ApproveAll))
+		updated, cmd := m.decideAll(drawn, key.Matches(msg, m.keys.ApproveAll))
 		return updated, cmd, true
 	default:
 		// The locked input box owns nothing, so the queue claims the rest of
@@ -579,17 +600,15 @@ func (m *model) updateQueueKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
 	return m, nil, true
 }
 
-func (m *model) updateApprovalDetailKey(msg tea.KeyPressMsg) bool {
-	items := m.approvalQueue.Snapshot()
-	if m.approvals.cursor >= len(items) {
-		return false
-	}
-	total := len(approvalDetailLines(items[m.approvals.cursor].Pending.Request, m.mainWidth()-6)) // inside the panel box
+func (m *model) updateApprovalDetailKey(msg tea.KeyPressMsg, req approval.Request) bool {
+	total := len(approvalDetailLines(req, m.mainWidth()-6)) // inside the panel box
 	switch {
+	case !m.approvals.expanded:
+		return false
 	case key.Matches(msg, m.keys.PageUp):
-		m.approvals.Scroll(-approvalDetailHeight, total)
+		m.approvals.Scroll(-m.approvals.rows, total)
 	case key.Matches(msg, m.keys.PageDn):
-		m.approvals.Scroll(approvalDetailHeight, total)
+		m.approvals.Scroll(m.approvals.rows, total)
 	case key.Matches(msg, m.keys.Home):
 		m.approvals.detailOffset = 0
 	case key.Matches(msg, m.keys.End):
@@ -600,23 +619,16 @@ func (m *model) updateApprovalDetailKey(msg tea.KeyPressMsg) bool {
 	return true
 }
 
-func (m *model) decideSelectedItem(approved bool) (tea.Model, tea.Cmd) {
-	if m.approvalQueue == nil {
-		return m, nil
-	}
-	items := m.approvalQueue.Snapshot()
-	if len(items) == 0 || m.approvals.cursor >= len(items) {
-		return m, nil
-	}
-	item := items[m.approvals.cursor]
-	decision, text := decisionOf(approved, "approval granted: "+item.Pending.Tool, "approval denied: "+item.Pending.Tool)
-	m.approvalQueue.Decide(item.Pending.ID, decision)
+func (m *model) decideItem(req approval.Request, approved bool) (tea.Model, tea.Cmd) {
+	decision, text := decisionOf(approved, "approval granted: "+req.Tool, "approval denied: "+req.Tool)
+	m.approvalQueue.Decide(req.ID, decision)
+	m.approvals.answered = true
 	m.approvals.Collapse()
 	var diff *approval.FileDiff
 	if approved {
-		diff = item.Pending.Diff
+		diff = req.Diff
 	}
-	m.chatLog.insertAboveRunning(item.Pending.Tool, message{role: "tool", text: text}, diff)
+	m.chatLog.insertAboveRunning(req.Tool, message{role: "tool", text: text}, diff)
 	m.clampQueueCursor()
 	m.syncChatViewport(true)
 	return m, nil
@@ -626,19 +638,16 @@ func (m *model) decideSelectedItem(approved bool) (tea.Model, tea.Cmd) {
 // day covers a working session without becoming an invisible permanent policy.
 const standingGrantHours = 24
 
-// alwaysAllowSelected records a standing grant for the request under the
-// cursor and approves it, so "a" is one keystroke rather than y-then-/grants.
-func (m *model) alwaysAllowSelected() (tea.Model, tea.Cmd) {
-	items := m.approvalQueue.Snapshot()
-	if m.grants == nil || len(items) == 0 || m.approvals.cursor >= len(items) {
+// alwaysAllow records a standing grant for the request and approves it, so "a" is one keystroke rather than y-then-/grants.
+func (m *model) alwaysAllow(req approval.Request) (tea.Model, tea.Cmd) {
+	if m.grants == nil {
 		m.chatLog.Append(message{role: "tool", text: "standing grants are disabled"})
 		m.syncChatViewport(true)
 		return m, nil
 	}
-	req := items[m.approvals.cursor].Pending.Request
 	pattern, err := grantPattern(req)
 	if err == nil {
-		_, err = m.grants.Add(approval.Grant{Tool: req.Tool, Tier: req.Tier, ArgPattern: pattern, Scope: approval.ScopeGlobal,
+		_, err = m.grants.Add(approval.Grant{Tool: req.Tool, Tier: req.Tier, ArgPattern: pattern, Scope: approval.ScopeWorkspace,
 			ExpiresAt: time.Now().Add(standingGrantHours * time.Hour), Reason: "always-allowed from the approval queue"})
 	}
 	if err != nil {
@@ -646,8 +655,8 @@ func (m *model) alwaysAllowSelected() (tea.Model, tea.Cmd) {
 		m.syncChatViewport(true)
 		return m, nil
 	}
-	m.chatLog.Append(message{role: "tool", text: fmt.Sprintf("always allowing %s %q for %dh (/grants to revoke)", req.Tool, pattern, standingGrantHours)})
-	return m.decideSelectedItem(true)
+	m.chatLog.Append(message{role: "tool", text: fmt.Sprintf("always allowing %s %q for %dh in this project (/grants to revoke)", req.Tool, pattern, standingGrantHours)})
+	return m.decideItem(req, true)
 }
 
 // grantPattern is the pattern "a" would grant, derived from the Subject (the
@@ -680,13 +689,14 @@ func grantPattern(req approval.Request) (string, error) {
 	return pattern, nil
 }
 
-func (m *model) decideAll(approved bool) (tea.Model, tea.Cmd) {
-	n := m.pendingApprovals()
-	if n == 0 {
-		return m, nil
-	}
+// decideAll answers the requests that were in the panel, not one that is queued
+// but was never drawn.
+func (m *model) decideAll(drawn []string, approved bool) (tea.Model, tea.Cmd) {
+	n := len(drawn)
 	decision, text := decisionOf(approved, fmt.Sprintf("approved all %d pending requests", n), fmt.Sprintf("denied all %d pending requests", n))
-	m.approvalQueue.DecideAll(decision)
+	for _, id := range drawn {
+		m.approvalQueue.Decide(id, decision)
+	}
 	m.chatLog.Append(message{role: "tool", text: text})
 	m.approvals.Reset()
 	m.syncChatViewport(true)
@@ -751,6 +761,7 @@ func (m *model) updateResponse(msg responseMsg) (tea.Model, tea.Cmd) {
 	default:
 		m.usage = msg.usage
 		m.hasUsage = true
+		m.chatLog.keepCutReply(msg.text)
 		answer := message{role: "assistant", text: msg.text, meta: m.responseMeta(msg.usage)}
 		if last := m.chatLog.Last(); last != nil && last.role == "assistant" && last.streaming {
 			answer.id, answer.version = last.id, last.version+1
@@ -800,7 +811,7 @@ func (m *model) updateToolEvents() (tea.Model, tea.Cmd) {
 	if m.logPanel.enabled() {
 		m.syncLogViewport()
 	}
-	return m, tea.Batch(m.notifyPendingCmd(), m.openToolSuggestion())
+	return m, m.notifyPendingCmd()
 }
 
 func (m *model) drainToolEvents() {
@@ -899,9 +910,14 @@ func (m *model) inputArea() string {
 	// An open approval dialog dims the box and shows where the keys go instead
 	// of a draft: the prompt is not listening (see updatePendingQueueKey), so
 	// repainting the parked text would invite typing that goes nowhere.
-	if m.pendingApprovals() > 0 {
-		locked := inputBox(m.mainWidth()).BorderForeground(ui.Invokr.Palette.Muted)
-		return locked.Render(ui.Invokr.Muted.Render("answer the approval above"))
+	locked := ""
+	if m.overlay.IsOpen() { // it takes every key, see updateModalKey
+		locked = "esc closes the window above"
+	} else if m.pendingApprovals() > 0 {
+		locked = "answer the approval above"
+	}
+	if locked != "" {
+		return inputBox(m.mainWidth()).BorderForeground(ui.Invokr.Palette.Muted).Render(ui.Invokr.Muted.Render(locked))
 	}
 	// The queue rides above the box: it is input that already got a verdict
 	// (queued, not typed), so it belongs with the input it precedes. chatVisible
@@ -976,7 +992,12 @@ func (m *model) hintsCollapsed() bool {
 // left, how full the context window is on the right.
 func (m *model) statusRow() string {
 	width := m.mainWidth()
-	return joinEnds(m.statusline.view(m.modelName(), reasoningLabel(m.session), string(m.policy.Mode()), width), m.contextStatus(width), width)
+	m.statusline.running = m.runningProcesses()
+	right, room := m.contextStatus(width), width
+	if m.statusline.running > 0 && width >= compactHelpWidth {
+		room -= ansi.StringWidth(right) + 1 // the count takes the last cell's place, not a second row
+	}
+	return joinEnds(m.statusline.view(m.modelName(), reasoningLabel(m.session), string(m.policy.Mode()), room), right, width)
 }
 
 // quitConfirmWindow is how long an armed ctrl+c stays armed before a second
@@ -994,13 +1015,17 @@ func (m *model) helpHint() string {
 	if m.recordedWarning == "" {
 		return m.keyHints()
 	}
-	// The warning leads, and the key hints keep whatever room is left rather
-	// than vanishing until the next turn.
+	// The warning has its own line, so the key hints keep their full width;
+	// with the hints hidden both fit on one.
 	warning := m.recordedWarning
 	if ansi.StringWidth(warning) > m.mainWidth() {
 		warning = "! " + strings.TrimSpace(strings.SplitN(warning, " · ", 2)[0]) + " · Alt+R"
 	}
-	return ansi.Truncate(ui.Invokr.Warn.Render(warning)+"  "+m.keyHints(), m.mainWidth(), "…")
+	warning = ansi.Truncate(ui.Invokr.Warn.Render(warning), m.mainWidth(), "…")
+	if m.hintsCollapsed() {
+		return ansi.Truncate(warning+"  "+m.keyHints(), m.mainWidth(), "…")
+	}
+	return warning + "\n" + m.keyHints()
 }
 
 func (m *model) keyHints() string {
@@ -1129,7 +1154,33 @@ func (m *model) contextStatus(width int) string {
 	if !m.hasUsage {
 		return ""
 	}
+	if m.resumed && m.usage.LatestPromptTokens == 0 {
+		return ui.Invokr.Muted.Render("ctx ? / " + formatTokensCompact(m.usage.ContextWindowTokens))
+	}
 	return renderContextStatus(m.usage, width, compactionThreshold(m.session, m.usage.ContextWindowTokens))
+}
+
+// approvalPanelView keeps the headline and the keys of the panel in the window:
+// the diff, details and lists give way first, then the blank rows.
+func (m *model) approvalPanelView(items []approval.QueueItem) string {
+	p, room := &m.approvals, m.chatVisibleLines()-3 // the rows chatTail puts below the panel
+	p.rows = approvalDetailHeight
+	draw := func() (string, int) {
+		panel := renderApprovalQueuePanel(items, p.cursor, p.expanded, p.detailOffset, p.rows, m.keys, m.help, m.mainWidth())
+		return panel, lipgloss.Height(panel) - room
+	}
+	panel, over := draw()
+	for over > 0 && p.rows > 2 {
+		p.rows = max(2, p.rows-over)
+		panel, over = draw()
+	}
+	return strings.Join(slices.DeleteFunc(strings.Split(panel, "\n"), func(row string) bool {
+		if over <= 0 || strings.Trim(ansi.Strip(row), "│ ") != "" {
+			return false
+		}
+		over--
+		return true
+	}), "\n")
 }
 
 func (m *model) chatTail() string {
@@ -1140,15 +1191,18 @@ func (m *model) chatTail() string {
 			b.WriteString(renderRunning(m.spinner.View(), "waiting for approval", ui.Invokr.Warn, m.sentAt, m.mainWidth()) + "\n\n")
 		} else if !m.compactingAt.IsZero() {
 			b.WriteString(renderRunning(m.spinner.View(), "compacting context", ui.Invokr.Info, m.compactingAt, m.mainWidth()) + "\n\n")
+		} else if m.chatLog.toolRunning() {
+			b.WriteString(renderRunning(m.spinner.View(), "running a tool", ui.Invokr.Info, m.sentAt, m.mainWidth()) + "\n\n")
 		} else {
 			b.WriteString(renderThinking(m.spinner.View(), m.sentAt, m.heardAt, m.mainWidth()) + "\n\n")
 		}
 	}
 	if m.approvalQueue != nil {
 		if items := m.approvalQueue.Snapshot(); len(items) > 0 {
-			b.WriteString(renderApprovalQueuePanel(items, m.approvals.cursor, m.approvals.expanded, m.approvals.detailOffset, m.keys, m.help, m.mainWidth()) + "\n")
+			m.approvals.Show(items)
+			b.WriteString(m.approvalPanelView(items) + "\n")
 			if m.input.Value() != "" {
-				b.WriteString("  " + ui.Invokr.Muted.Render("input has text: decision keys are off until it is sent or cleared (ctrl+u)") + "\n")
+				b.WriteString("  " + ui.Invokr.Muted.Render("your text is kept and comes back after this answer") + "\n")
 			}
 			b.WriteString("\n")
 		}
@@ -1214,7 +1268,9 @@ func (m *model) busy() bool { return m.sending || m.compacting }
 func (m *model) queueWhileBusy(text string) tea.Cmd {
 	m.queued = append(m.queued, text)
 	m.appendHistory(text)
-	if m.sending {
+	// Only text can join a running turn: a prompt with an image, and those
+	// behind it, wait for the turn to end.
+	if m.sending && !m.imageQueued() {
 		m.steer(text)
 	}
 	return nil
@@ -1237,8 +1293,7 @@ func (m *model) sendPrompt(text string) tea.Cmd {
 
 	sendCtx, cancel := context.WithCancel(m.ctx)
 	m.cancelSend = cancel
-	images := m.images
-	m.images = nil
+	images := m.takeImages(text)
 	return tea.Batch(func() tea.Msg {
 		resp, err := m.send(sendCtx, text, images)
 		return responseMsg{text: resp.Message, usage: resp.Usage, failures: resp.ToolFailures, evidence: resp.ExecutionEvidence, err: err}

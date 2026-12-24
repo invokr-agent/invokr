@@ -61,8 +61,8 @@ func defaultKeyMap(showViewSwitch bool) keyMap {
 		Settings:        key.NewBinding(key.WithKeys("ctrl+o"), key.WithHelp("ctrl+o", "settings")),
 		Recorded:        key.NewBinding(key.WithKeys("alt+r"), key.WithHelp("alt+r", "recorded calls")),
 		FoldToggle:      key.NewBinding(key.WithKeys("enter", "space"), key.WithHelp("enter", "expand/collapse")),
-		FoldPrev:        key.NewBinding(key.WithKeys("up", "k"), key.WithHelp("↑/k", "prev block")),
-		FoldNext:        key.NewBinding(key.WithKeys("down", "j"), key.WithHelp("↓/j", "next block")),
+		FoldPrev:        key.NewBinding(key.WithKeys("up"), key.WithHelp("↑", "prev block")),
+		FoldNext:        key.NewBinding(key.WithKeys("down"), key.WithHelp("↓", "next block")),
 		// readline staples: ctrl+l redraws a garbled screen, and ctrl+d on an
 		// empty line means end-of-input, i.e. quit.
 		Redraw:    key.NewBinding(key.WithKeys("ctrl+l"), key.WithHelp("ctrl+l", "redraw")),

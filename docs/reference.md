@@ -54,19 +54,28 @@ An interactive run that spends its turn budget (`max_turns`, default 40) asks th
 default. Opt in
 with `--allow <tier>` (repeatable; `--allow read-only` covers the read-only
 tiers) or `--allow-all` (approves everything — unattended arbitrary tool
-execution). Neither combines with `--mode`. `jobs add` takes the same
+execution). Neither combines with `--mode`. A refused call is reported once,
+with the flag that allows it, and the run exits non-zero. `jobs add` takes the same
 `--allow <tier>`/`--allow-all` flags.
 
-In the TUI, batched approvals collect in a queue rendered as
-`approval queue (N pending)`. Keys: `a` approve / `d` deny the selected item,
-`A` approve-all, `D` (or `esc`) deny-all, `v` expand details, `↑/↓` move the
-cursor. Shift+Tab cycles Manual → Auto → Plan; `/mode manual|auto|plan`
+In the TUI, `@` and tab attach a file; an image is attached as
+`[image 1: name, size]`, as is one whose path you paste or drop, or one you
+paste from the clipboard with `ctrl+v`.
+
+Background commands show as `N running (/ps)` in the status line, and a line in
+the chat says when one ends. `/ps` lists them, `/ps log <n>` shows the end of a
+log and `/ps stop <n>` ends one.
+
+In the TUI, batched approvals collect in one panel. Keys:
+`y` yes, `a` always, `n` no, `v` details, `Y` yes all, `N`/`esc` no all.
+`a` stores a standing grant for 24 hours in this project, so it also covers later calls.
+`↑/↓` move between requests. A key decides only 0.3 s after a change of the panel or another key, and 1 s after typed text. Shift+Tab cycles Manual → Auto → Plan; `/mode manual|auto|plan`
 selects one directly (`/approvals` is an alias). Auto approves workspace edits
 and confined execution. Plan permits inspection and verification with read-only
 sources. `/publishing ask|allow` controls recognized publishing in Auto.
 `/reads workspace|ask` sets whether `read` and `file_search` may reach paths
 outside the workspace for this session; with `ask` every such read prompts in
-every mode, and `a` grants the containing directory for 24 hours. Persist it with
+every mode, and `a` grants the containing directory for 24 hours in this project. Persist it with
 `workspace.reads` (`INVOKR_WORKSPACE_READS`), Ctrl+O → Setup, or `invokr setup`.
 `--mode auto` and `--mode plan` also work with `exec`, which denies any remaining
 interactive approval requests. Modes reset on launch, including resumed sessions.

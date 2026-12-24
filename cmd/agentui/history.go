@@ -61,7 +61,7 @@ func (m *model) historyUp() {
 	// second copy being sent when the turn ends.
 	if m.input.Value() == "" && len(m.queued) > 0 {
 		// Already taken by the run: it is in the transcript.
-		if s, ok := m.session.(steerer); ok {
+		if s, ok := m.session.(steerer); ok && !m.imageQueued() {
 			if _, pending := s.Unsteer(); !pending {
 				return
 			}

@@ -199,6 +199,7 @@ func (p *TurnProcessor) nativeToolCall(ctx context.Context, turn int, messages [
 
 func (p *TurnProcessor) runCallsParallel(ctx context.Context, turn int, calls []inference.ToolCall) []nativeCallResult {
 	results, sem := make([]nativeCallResult, len(calls)), make(chan struct{}, maxParallelNativeTools)
+	batch := time.Now()
 	var wg sync.WaitGroup
 	for i, nativeCall := range calls {
 		wg.Add(1)
@@ -209,7 +210,7 @@ func (p *TurnProcessor) runCallsParallel(ctx context.Context, turn int, calls []
 				defer func() { <-sem }()
 			case <-ctx.Done():
 			}
-			results[i] = p.processNativeCallSafe(ctx, turn, nativeCall)
+			results[i] = p.processNativeCallSafe(approval.WithCall(ctx, nativeCall.ID, batch, i), turn, nativeCall)
 		}(i, nativeCall)
 	}
 	wg.Wait()
@@ -222,9 +223,9 @@ func (p *TurnProcessor) runCallsParallel(ctx context.Context, turn int, calls []
 // not a set: racing the test against the edit, or running it after the edit
 // was rejected, reports "the fix didn't work" for a fix that never landed.
 func (p *TurnProcessor) runCallsInOrder(ctx context.Context, turn int, calls []inference.ToolCall) []nativeCallResult {
-	results := make([]nativeCallResult, 0, len(calls))
+	results, batch := make([]nativeCallResult, 0, len(calls)), time.Now()
 	for i, nativeCall := range calls {
-		res := p.processNativeCallSafe(ctx, turn, nativeCall)
+		res := p.processNativeCallSafe(approval.WithCall(ctx, nativeCall.ID, batch, i), turn, nativeCall)
 		results = append(results, res)
 		if !isHardFailure(res.outcome) {
 			continue
@@ -347,6 +348,10 @@ func (p *TurnProcessor) processNativeCall(ctx context.Context, turn int, nativeC
 			result.outcome.Tool = name
 			result.outcome.Kind = turnpkg.OutcomeKindError
 			result.sig = toolCallSignature{Name: name, Key: strutil.HashHex(name + "\x00" + nativeCall.Arguments), Args: nativeCall.Arguments}
+			failed := events.ToolPayload{ID: nativeCall.ID, Turn: turn, Name: name, Arguments: nativeCall.Arguments}
+			p.dispatchToolEvent(ctx, events.EventToolStarted, failed)
+			failed.Error = err.Error()
+			p.dispatchToolEvent(ctx, events.EventToolFailed, failed)
 		}
 		return result
 	}

@@ -76,7 +76,7 @@ Two opt-in extensions, both default-off:
 permission. `ApprovalQueue` sits in front of it for the interactive UI: when
 parallel tool calls each raise an approval, the requests accumulate as a batch.
 The TUI panel (`approval queue (N pending)`) lets the user decide per-item
-(`a`/`d`) or all at once (`A` approve-all, `D`/`esc` deny-all). `DecideAll`
+(`y`/`n`) or all at once (`Y` yes all, `N`/`esc` no all). `DecideAll`
 resolves every pending request with one decision. In non-interactive `exec`, an
 approval request is auto-denied.
 

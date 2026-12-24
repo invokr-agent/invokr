@@ -154,6 +154,9 @@ func (c *Client) ListModels(ctx context.Context) ([]string, error) {
 	return ids, nil
 }
 
+// Root is a provider's base URL without the /v1 that users may write or omit.
+func Root(baseURL string) string { return strings.TrimSuffix(strings.TrimRight(baseURL, "/"), "/v1") }
+
 // Metadata identifies the active provider's reasoning scale and, for servers
 // that expose it, the context window. Anthropic is known from the provider
 // type; OpenRouter from its host; llama.cpp from /props build_info (vLLM
@@ -168,7 +171,7 @@ func (c *Client) Metadata(ctx context.Context, model string) (ProviderMetadata, 
 	if base == "" {
 		return ProviderMetadata{}, nil
 	}
-	root := strings.TrimSuffix(strings.TrimRight(base, "/"), "/v1")
+	root := Root(base)
 	out, found, err := c.probeProps(ctx, root, model)
 	if err != nil {
 		return ProviderMetadata{}, err

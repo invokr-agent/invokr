@@ -305,6 +305,9 @@ func runPreparedShellCommand(dispatcher events.Dispatcher, ctx context.Context, 
 		if result.TimedOut {
 			code = "timeout"
 		}
+		if result.Hint == planModeHint {
+			return out, &core.ToolError{Code: code, Payload: out, Err: errors.New(planModeHint)}
+		}
 		return out, &core.ToolError{Code: code, Payload: out, Err: fmt.Errorf("%s exited %d", plan.command, result.ExitCode)}
 	}
 	return out, nil
@@ -316,6 +319,10 @@ func runPreparedShellCommand(dispatcher events.Dispatcher, ctx context.Context, 
 // bash output does not (#577).
 func (r ShellResult) text() string {
 	var b strings.Builder
+	if r.Hint == planModeHint { // before the raw error, which reads like a broken disk
+		b.WriteString("[hint] " + r.Hint + "\n")
+		r.Hint = ""
+	}
 	b.WriteString(r.Stdout)
 	if r.Stderr != "" && r.Stderr != r.Stdout {
 		b.WriteString("\n[stderr]\n" + r.Stderr)
@@ -367,8 +374,15 @@ func runLine(dispatcher events.Dispatcher, ctx context.Context, plan preparedShe
 	if res.TimedOut {
 		hint = timeoutHint(plan.timeoutMS)
 	}
+	if plan.mode == approval.Plan && res.ExitCode != 0 && strings.Contains(res.Stderr+res.Stdout, "Read-only file system") {
+		hint = planModeHint
+	}
 	return ShellResult{Command: plan.line, Stdout: noOutputMarker(strings.TrimSpace(res.Stdout), strings.TrimSpace(res.Stderr)), Stderr: strings.TrimSpace(res.Stderr), ExitCode: res.ExitCode, TimedOut: res.TimedOut, Truncated: res.Truncated, Hint: hint, Cwd: displayCwd(plan.workspaceRoot, plan.cwd), Sandboxed: spec.Build != nil}, nil
 }
+
+// planModeHint names the mode behind a read-only sandbox, which otherwise
+// reads like a broken disk to the user and to the model.
+const planModeHint = "blocked by Plan mode: files are read-only until the user changes the mode (shift+tab)"
 
 // timeoutHint must not nudge a blind retry with a longer timeout: a runaway
 // launcher re-run at 70 s instead of 30 s exhausted the host (2026-09-28).
@@ -517,13 +531,12 @@ func shellApprovalRequest(cfg config.ShellConfig, plan preparedShellCommand) (*a
 	if !plan.sandboxExec && auto[plan.tier] {
 		return nil, nil
 	}
-	trigger := strings.Join(plan.reasons, "; ")
-	trigger += " (" + sandboxConfinement(true, plan.networkAllowed()) + ")"
+	reason := strings.Join(plan.reasons, "; ") + ". The command " + sandboxConfinement(true, plan.networkAllowed()) + "."
 	// The model's stated intent is what the user checks the command against;
 	// "Run <line>" only repeats the subject, so it is the fallback.
 	summary := strings.TrimSpace(plan.args.Intent)
 	summary = cmp.Or(summary, "Run "+plan.line)
-	return &approval.Request{Tool: constants.ShellToolName, Tier: string(plan.tier), Summary: summary, Subject: plan.line, Reason: fmt.Sprintf("shell classified this as %s: %s", plan.tier, trigger), Details: fmt.Sprintf("Command: %s\nWorking directory: %s\nTier: %s\nTrigger: %s\nTimeout: %d ms\nMax output: %d bytes", plan.line, plan.cwd, plan.tier, trigger, plan.timeoutMS, plan.maxOutputBytes) + scriptDetails(plan.scripts, plan.written, plan.cwd)}, nil
+	return &approval.Request{Tool: constants.ShellToolName, Tier: string(plan.tier), Summary: summary, Subject: plan.line, Reason: reason, Details: fmt.Sprintf("Command: %s\nWorking directory: %s\nTimeout: %d ms\nMax output: %d bytes", plan.line, strutil.OneLine(plan.cwd), plan.timeoutMS, plan.maxOutputBytes) + scriptDetails(plan.scripts, plan.written, plan.cwd)}, nil
 }
 
 // scriptDetails shows the approver what a script on the line runs: its
@@ -633,9 +646,9 @@ func dispatchShellAudit(dispatcher events.Dispatcher, ctx context.Context, plan 
 }
 
 // benignExit reports whether a non-zero exit is an answer, not a failure:
-// grep and rg exit 1 for "no match", find exits 1 after printing what it
+// grep and rg exit 1 for "no match", diff and cmp for "they differ", find exits 1 after printing what it
 // could. Flagging those as tool failures taught the model a working search
 // was broken — and the ledger counted a non-failure as one.
 func benignExit(command string, code int) bool {
-	return code == 1 && (command == "grep" || command == "rg" || command == "find")
+	return code == 1 && slices.Contains([]string{"grep", "rg", "find", "diff", "cmp"}, command)
 }

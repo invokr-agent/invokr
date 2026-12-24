@@ -10,22 +10,17 @@ import (
 
 func TestGHSandboxDenialSuggestsToolboxToolOnce(t *testing.T) {
 	m := newModel(context.Background(), nil, newToolEventQueue(), nil, nil, false, nil, nil)
-	denied := events.Event{Type: events.EventToolCompleted, Tool: &events.ToolPayload{Name: "shell", Code: "denied", Output: shell.GHSandboxDenial}}
-	m.toolEvents.Push(events.Event{Type: events.EventToolCompleted, Tool: &events.ToolPayload{Name: "shell", Output: "ok"}})
-	m.drainToolEvents()
-	if m.pendingToolSuggestion != "" {
-		t.Fatal("suggested without a gh denial")
+	for range 2 {
+		m.toolEvents.Push(events.Event{Type: events.EventToolCompleted, Tool: &events.ToolPayload{Name: "shell", Code: "denied", Output: shell.GHSandboxDenial}})
+		m.updateToolEvents()
 	}
-	m.toolEvents.Push(denied)
-	m.drainToolEvents()
-	if m.pendingToolSuggestion != shell.GHToolboxTool {
-		t.Fatalf("pending = %q", m.pendingToolSuggestion)
+	lines := 0
+	for _, msg := range m.chatLog.messages {
+		if msg.text == "gh needs the github_pr tool · /tools to install" {
+			lines++
+		}
 	}
-	m.openToolSuggestion()
-	m.overlay.Close()
-	m.toolEvents.Push(denied)
-	m.drainToolEvents()
-	if m.pendingToolSuggestion != "" {
-		t.Fatal("suggested twice in one session")
+	if lines != 1 || m.overlay.IsOpen() {
+		t.Fatalf("suggestion lines = %d, window open = %v; want one line and no window", lines, m.overlay.IsOpen())
 	}
 }

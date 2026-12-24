@@ -19,6 +19,7 @@ import (
 	"github.com/invokr-agent/invokr/config"
 	"github.com/invokr-agent/invokr/constants"
 	"github.com/invokr-agent/invokr/platform/events"
+	"github.com/invokr-agent/invokr/support/strutil"
 	"github.com/invokr-agent/invokr/tools/core"
 	"github.com/invokr-agent/invokr/tools/system/toolbox"
 )
@@ -69,7 +70,7 @@ func RegisterCreateToolTool(registrar core.NativeRegistrar, deps core.CallerDeps
 				Tool: "create_tool", Reason: "create_tool writes and will execute agent-authored code",
 				Tier:    strings.Join(args.Policy.Tiers, ", "),
 				Summary: fmt.Sprintf("Create toolbox tool %q", args.Name),
-				Details: fmt.Sprintf("Requirements: %s\n---\n%s", strings.Join(args.Requirements, ", "), args.PythonSource),
+				Details: fmt.Sprintf("Requirements: %s\n---\n%s", strutil.OneLine(strings.Join(args.Requirements, ", ")), args.PythonSource),
 			})
 		},
 		Approver: deps.Approver,

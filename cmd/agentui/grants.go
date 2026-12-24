@@ -98,7 +98,7 @@ func renderGrants(grants []approval.Grant) string {
 	var b strings.Builder
 	b.WriteString("─ standing rules (deny wins over grant) ────\n")
 	for _, g := range grants {
-		fmt.Fprintf(&b, "%s  %-5s  %s  %q  %s  expires %s\n", g.ID, ruleVerb[g.Deny], g.Tool, g.ArgPattern, g.Scope, g.ExpiresAt.Format(time.RFC3339))
+		fmt.Fprintf(&b, "%s  %-5s  %s  %q  %s  expires %s\n", g.ID, ruleVerb[g.Deny], g.Tool, g.ArgPattern, strings.TrimSpace(g.Scope+" "+g.Workspace), g.ExpiresAt.Format(time.RFC3339))
 	}
 	return strings.TrimRight(b.String(), "\n")
 }

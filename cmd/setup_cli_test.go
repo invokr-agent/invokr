@@ -44,6 +44,9 @@ func TestSetupCmdUsesQuestionnaireDefaults(t *testing.T) {
 	if !strings.Contains(out.String(), "Config: "+cfgPath) {
 		t.Fatalf("expected config path in output, got %q", out.String())
 	}
+	if !strings.Contains(out.String(), "Next: run `invokr`") {
+		t.Fatalf("setup does not name the next command, got %q", out.String())
+	}
 	if !strings.Contains(out.String(), "JSON profiles: "+setup.ToolTemplatesDir(home)) {
 		t.Fatalf("expected tool templates path in output, got %q", out.String())
 	}

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/invokr-agent/invokr/capability/approval"
 	"github.com/invokr-agent/invokr/platform/events"
@@ -97,7 +98,7 @@ func TestEvidenceOverlayRespectsPickerAndNarrowFooter(t *testing.T) {
 	m.width = 40
 	m.recordedWarning = "Interrupted · 12 recorded calls · tool denied · Alt+R"
 	footer := ansi.Strip(m.footer())
-	if ansi.StringWidth(footer) > m.mainWidth() || !strings.Contains(footer, "Alt+R") || !strings.Contains(footer, "Interrupt") {
+	if lipgloss.Width(footer) > m.mainWidth() || !strings.Contains(footer, "Alt+R") || !strings.Contains(footer, "Interrupt") {
 		t.Fatalf("narrow warning is missing or overflows: width=%d footer=%q", m.mainWidth(), footer)
 	}
 }
@@ -146,10 +147,12 @@ func TestEvidenceOverlayDoesNotStealApprovalAndPlainKeepsGuard(t *testing.T) {
 		done <- struct{}{}
 	}()
 	waitForQueueLen(t, m.approvalQueue, 1)
+	settlePanel(m)
 	m.updateKey(testModifiedKey('r', tea.ModAlt))
 	if m.overlay.IsOpen() {
 		t.Fatal("evidence overlay obscured pending approval")
 	}
+	settlePanel(m)
 	m.updateKey(testTextKey("n"))
 	<-done
 
@@ -164,13 +167,14 @@ func TestEvidenceOverlayDoesNotStealApprovalAndPlainKeepsGuard(t *testing.T) {
 	}
 }
 
-// TestRecordedWarningKeepsKeyHints: a turn's warning leads the footer but the
-// key hints stay beside it rather than vanishing until the next turn.
+// TestRecordedWarningKeepsKeyHints: a turn's warning has its own line and
+// leaves the key hints whole.
 func TestRecordedWarningKeepsKeyHints(t *testing.T) {
 	m := newTestModelWithHiddenLogs()
-	m.width = 160
+	m.width = 100
+	hints := m.helpHint()
 	m.recordedWarning = "1 call needs a look · Alt+R for recorded calls"
-	if footer := ansi.Strip(m.helpHint()); !strings.Contains(footer, "Alt+R") || !strings.Contains(footer, "send") {
+	if footer := m.helpHint(); !strings.Contains(footer, "Alt+R") || !strings.HasSuffix(footer, "\n"+hints) {
 		t.Fatalf("footer = %q, want the warning and the key hints", footer)
 	}
 }

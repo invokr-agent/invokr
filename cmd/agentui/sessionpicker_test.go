@@ -128,3 +128,21 @@ func TestPickerCtrlCLeavesWithoutChoosing(t *testing.T) {
 		t.Fatalf("ctrl+c must not choose a session, got %#v", updated)
 	}
 }
+
+func TestPickerFilterFindsTheShownLastLineAndEscClearsIt(t *testing.T) {
+	now := time.Date(2026, time.August, 8, 12, 0, 0, 0, time.UTC)
+	var m tea.Model = testPicker(t, now, []sessionstore.SessionInfo{
+		{ID: "a", Title: "Shopcart demo", UpdatedAt: now, Last: "Retry policy"}, {ID: "b", Title: "Other", UpdatedAt: now}})
+	for _, r := range "/retry" {
+		m, _ = m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	m, _ = m.Update(testKey(tea.KeyEnter))
+	if view := ansi.Strip(m.(pickerModel).render()); !strings.Contains(view, "Shopcart demo") || strings.Contains(view, "Other") {
+		t.Fatalf("filter did not match the last line:\n%s", view)
+	}
+	m, cmd := m.Update(testKey(tea.KeyEscape))
+	picker := m.(pickerModel)
+	if cmd != nil || picker.list.Query() != "" {
+		t.Fatal("esc left the picker instead of clearing the filter")
+	}
+}

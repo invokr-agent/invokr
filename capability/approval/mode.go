@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/invokr-agent/invokr/constants"
 	"github.com/invokr-agent/invokr/platform/events"
@@ -190,6 +191,20 @@ func Pin(ctx context.Context) context.Context { return context.WithValue(ctx, pi
 
 func Pinned(ctx context.Context) bool { return ctx.Value(pinnedKey{}) != nil }
 
+type (
+	modelCallKey struct{}
+	modelCall    struct {
+		id          string
+		order, step int64
+	}
+)
+
+// WithCall names the model's tool call behind the requests raised under ctx.
+// Calls run in parallel, so the queue sorts by order, not by arrival.
+func WithCall(ctx context.Context, id string, batch time.Time, index int) context.Context {
+	return context.WithValue(ctx, modelCallKey{}, modelCall{id: id, order: batch.UnixNano() + int64(index), step: batch.UnixNano()})
+}
+
 func (p *Policy) Begin(ctx context.Context, req Request, approvers ...Approver) (context.Context, func()) {
 	p.mu.Lock()
 	// The pin downgrades this call's policy unless the operator opted into
@@ -314,7 +329,7 @@ func (s *callState) decide(req Request, ask bool) (Decision, bool) {
 		return d, true
 	}
 	if s.mode == Plan && blockedInPlan(req) {
-		return Decision{Reason: "Plan permits only reads and confined verification with read-only sources"}, true
+		return Decision{Reason: "not run: Plan mode permits only reads and confined verification with read-only sources (the user changes the mode with shift+tab)"}, true
 	}
 	if s.pinned {
 		return s.pinnedDecision(req, ask)

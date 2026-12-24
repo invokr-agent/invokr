@@ -211,7 +211,7 @@ flowchart TD
 flowchart LR
     tool["Tool Approve → core.Ask(request)"] --> brok["approval.Broker\n(blocking rendezvous)"]
 
-    brok --> q["TUI: ApprovalQueue\na/d per item · A/D all · v details\n/mode manual · auto · plan"]
+    brok --> q["TUI: ApprovalQueue\ny/n per item · Y/N all · v details\n/mode manual · auto · plan"]
     brok --> ex["exec: policy from flags\ndeny | --allow tier | --allow-all"]
     brok --> jb["jobs: fixed allow/deny per job\n(schedule-tool jobs always deny)"]
     brok --> ch["acp: allow once / reject once\n(no reply → deny)"]

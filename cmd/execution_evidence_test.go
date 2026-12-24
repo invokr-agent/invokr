@@ -27,6 +27,7 @@ func TestExecFlagsAreSeparateAndStrictExitIsOptional(t *testing.T) {
 			t.Fatalf("changed text/hard failures or missing flagged evidence: %s", out.String())
 		}
 	}
+	resp.ToolFailures = []turn.ToolOutcome{{Tool: "edit", Kind: turn.OutcomeKindDenied, Detail: "said before"}}
 	var out, errOut bytes.Buffer
 	if err := completeExecResponse(&out, &errOut, "s1", "model", resp, execOptions{}); err != nil {
 		t.Fatal(err)
@@ -34,6 +35,9 @@ func TestExecFlagsAreSeparateAndStrictExitIsOptional(t *testing.T) {
 	// stdout is the answer alone; the guard goes to stderr (A2).
 	if strings.TrimSpace(out.String()) != "Tests passed" {
 		t.Fatalf("stdout carries more than the answer: %q", out.String())
+	}
+	if strings.Contains(errOut.String(), "said before") {
+		t.Fatalf("a refusal is repeated after the run: %s", errOut.String())
 	}
 	if !strings.Contains(errOut.String(), "Execution history — not final task status") || !strings.Contains(errOut.String(), "does not establish full task verification") || !strings.Contains(errOut.String(), "exit=1") {
 		t.Fatalf("missing guard on stderr: %s", errOut.String())

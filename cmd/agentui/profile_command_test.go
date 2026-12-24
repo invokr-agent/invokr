@@ -58,6 +58,10 @@ func TestProfileCommandDefersProviderAndTemperature(t *testing.T) {
 	t.Setenv("INVOKR_HOME", home)
 	writeTestProfile(t, home, "claude", "---\nprovider: anthropic\ntemperature: 0.3\n---\n")
 
+	writeTestProfile(t, home, "live", "---\nmodel: mini\n---\n")
+	if got := profileCommandText(&fakePromptSession{}, nil); !strings.Contains(got, "claude (restart)") || strings.Contains(got, "live (restart)") {
+		t.Fatalf("list = %q, want only claude marked", got)
+	}
 	out := profileCommandText(&fakePromptSession{}, []string{"claude"})
 	if !strings.Contains(out, "restart") || !strings.Contains(out, "provider") || !strings.Contains(out, "temperature") {
 		t.Fatalf("out = %q", out)

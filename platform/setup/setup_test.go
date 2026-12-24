@@ -13,6 +13,7 @@ import (
 
 	"github.com/invokr-agent/invokr/config"
 	"github.com/invokr-agent/invokr/constants"
+	"github.com/invokr-agent/invokr/support/fsutil"
 )
 
 func TestEnsureAtCreatesHomeAndDefaultConfig(t *testing.T) {
@@ -397,8 +398,13 @@ func TestModelProbeSaysWhyTheListIsEmpty(t *testing.T) {
 	if options := probe.options("http://127.0.0.1:1", nil); len(options) != 1 || options[0].Value != keepDefaultModel {
 		t.Fatalf("expected only the default option, got %+v", options)
 	}
-	if status := probe.status("http://127.0.0.1:1"); !strings.Contains(status, "Can't reach the model server at 127.0.0.1:1") {
+	if status := probe.status("http://127.0.0.1:1"); !strings.Contains(status, "Can't reach the model server at http://127.0.0.1:1") {
 		t.Fatalf("unreachable status = %q", status)
+	}
+	for value, valid := range map[string]bool{"not a url": false, "localhost:8080": false, "http://localhost:8080": true, " https://host/v1 ": true} {
+		if err := validBaseURL(value); (err == nil) != valid {
+			t.Errorf("validBaseURL(%q) = %v", value, err)
+		}
 	}
 	if status := probe.status("localhost:8080"); !strings.Contains(status, "starting with http://") {
 		t.Fatalf("partial URL status = %q", status)
@@ -532,5 +538,28 @@ func TestRunQuestionnaireFromExistingPrefillsConfiguredAnswers(t *testing.T) {
 	}
 	if cfg.UI.SyntaxTheme != "github-light" {
 		t.Fatalf("written ui.syntax_theme = %q, want github-light", cfg.UI.SyntaxTheme)
+	}
+}
+
+func TestEnsureFirstRunAsksWhenTheHomeHasNoConfig(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("INVOKR_HOME", home)
+	isTerminal = func(any) bool { return true }
+	t.Cleanup(func() { isTerminal = fsutil.IsTerminal })
+
+	if _, err := EnsureFirstRun(strings.NewReader("http://answered:1\n\n\n\n\n"), io.Discard); err != nil {
+		t.Fatalf("EnsureFirstRun returned error: %v", err)
+	}
+	if cfg := readConfig(t, PathsFor(home).ConfigPath); cfg.Provider.BaseURL != "http://answered:1" {
+		t.Fatalf("an empty home skipped the questionnaire: base URL %q", cfg.Provider.BaseURL)
+	}
+}
+
+func TestUnreachableHubIsOneLine(t *testing.T) {
+	t.Setenv("PATH", "") // no git: the hub cannot be fetched
+	var out strings.Builder
+	installHubSkills(t.TempDir(), &out)
+	if text := out.String(); strings.Count(text, "\n") != 1 || !strings.Contains(text, "/skills install") {
+		t.Fatalf("want one line naming the later command, got:\n%s", text)
 	}
 }

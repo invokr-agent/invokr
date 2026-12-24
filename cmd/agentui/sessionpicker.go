@@ -98,6 +98,11 @@ func (m pickerModel) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.status.Disarm()
 			return m, nil
 		}
+		if msg.String() == "esc" && m.list.Query() != "" {
+			m.list.Focus()
+			m.list.Update(msg) // in the filter, esc clears it
+			return m, nil
+		}
 		return m, tea.Quit // chosen stays empty, meaning canceled
 	default:
 		m.status.Disarm()
@@ -214,14 +219,15 @@ func PickSession(ctx context.Context, store *sessionstore.Store, purge func(stri
 	return model.chosen, nil
 }
 
-// sessionItems adapts stored sessions into picker rows. The label carries the
-// generated title, the trailing column how many messages, how long ago it was
+// sessionItems adapts stored sessions into picker rows. The trailing column how many messages, how long ago it was
 // touched, and enough of the UUID to recognize and to pass back to --resume.
 func sessionItems(sessions []sessionstore.SessionInfo, now time.Time) []tuikit.SelectItem {
 	return toolcore.MapSlice(sessions, func(info sessionstore.SessionInfo) tuikit.SelectItem {
 		return tuikit.SelectItem{
-			Key:      info.ID,
-			Label:    info.Label(),
+			Key: info.ID,
+			// The filter matches the label, so it holds all a row stands for;
+			// the row itself is drawn from the session.
+			Label:    strings.Join([]string{info.Title, info.Preview, info.Last, info.ID}, "\n"),
 			Trailing: fmt.Sprintf("%d msgs · %s · %.8s", info.Messages, sessionAge(info.UpdatedAt, now), info.ID),
 		}
 	})
@@ -308,7 +314,7 @@ func sessionEntryLines(info sessionstore.SessionInfo, item tuikit.SelectItem, se
 	// collapses the column away for rows that carry no directory.
 	dir := tuikit.TruncMiddle(info.Cwd, cwdColumn)
 	meta := strings.TrimLeft(dir+strings.Repeat(" ", max(1, cwdColumn-ansi.StringWidth(dir)+1))+item.Trailing, " ")
-	title := tuikit.TruncMiddle(item.Label, max(1, width-ansi.StringWidth(marker+meta)-2))
+	title := tuikit.TruncMiddle(info.Label(), max(1, width-ansi.StringWidth(marker+meta)-2))
 	gap := max(1, width-ansi.StringWidth(marker)-ansi.StringWidth(title)-ansi.StringWidth(meta))
 	lines := []string{marker + label.Render(title) + strings.Repeat(" ", gap) + ui.Invokr.Muted.Faint(true).Render(dir) + ui.Invokr.Muted.Render(strings.TrimPrefix(meta, dir))}
 	if last := strings.TrimSpace(info.Last); last != "" {

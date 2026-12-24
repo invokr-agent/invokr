@@ -69,7 +69,7 @@ func TestMissingSealsRequireScopedApproval(t *testing.T) {
 		if allow {
 			wants = 1
 		}
-		if len(a.requests) != wants || !a.requests[0].Protected || !a.requests[0].PolicyChecked || !strings.Contains(a.requests[0].Details, missing) {
+		if len(a.requests) != wants || !a.requests[0].Protected || !a.requests[0].PolicyChecked || !strings.Contains(a.requests[0].Details, missing) || !strings.HasPrefix(a.requests[0].Summary, "Run touch written. ") {
 			t.Fatalf("allow=%v approvals=%d want=%d: %+v", allow, len(a.requests), wants, a.requests)
 		}
 	}

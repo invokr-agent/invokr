@@ -53,7 +53,7 @@ func TestApprovalQueueApproveAll(t *testing.T) {
 	s.submit("run two commands")
 	s.waitFor(queuePending, 5*time.Second)
 
-	s.send("Y") // yes to all
+	s.decide("Y") // yes to all
 	s.waitFor(regexp.MustCompile(`both approved and done`), 5*time.Second)
 
 	s.quit(5 * time.Second)
@@ -80,7 +80,7 @@ func TestApprovalQueueDenyAll(t *testing.T) {
 	s.submit("run two commands")
 	s.waitFor(queuePending, 5*time.Second)
 
-	s.send("N") // no to all
+	s.decide("N") // no to all
 	s.waitFor(regexp.MustCompile(`denied all 2 pending requests`), 5*time.Second)
 	s.waitFor(regexp.MustCompile(`both denied and done`), 5*time.Second)
 

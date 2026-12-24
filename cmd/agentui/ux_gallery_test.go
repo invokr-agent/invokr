@@ -105,6 +105,7 @@ func (g *gallery) ask(reqs ...approval.Request) {
 		}()
 		waitForQueueLen(g.t, g.queue, g.queue.Len()+1)
 	}
+	settlePanel(g.m)
 }
 
 func (g *gallery) keys(keys ...tea.KeyPressMsg) {

@@ -19,7 +19,8 @@ func TestD08_ClientAdapterContracts(t *testing.T) {
 
 	plainProvider := d08Provider(t, "plain done")
 	plain := d08Run(t, home, plainProvider.URL(), []string{"exec", "-"}, "d08 plain stdin")
-	if plain.Err != nil || !strings.Contains(plain.Stdout, "plain done") || strings.Contains(plain.Stdout, "tool started:") {
+	if plain.ExitCode != 1 || // its shell call is refused
+		!strings.Contains(plain.Stdout, "plain done") || strings.Contains(plain.Stdout, "tool started:") {
 		t.Fatalf("plain adapter: err=%v stdout=%q stderr=%q", plain.Err, plain.Stdout, plain.Stderr)
 	}
 	if !strings.Contains(plain.Stderr, "tool started: read") || !strings.Contains(plain.Stderr, "tool failed: shell") {
@@ -29,7 +30,7 @@ func TestD08_ClientAdapterContracts(t *testing.T) {
 
 	jsonProvider := d08Provider(t, "json done")
 	jsonRun := d08Run(t, home, jsonProvider.URL(), []string{"exec", "--json", "d08-resume-canary-77"}, "")
-	if jsonRun.Err != nil {
+	if jsonRun.ExitCode != 1 {
 		t.Fatalf("json adapter: %v %s", jsonRun.Err, jsonRun.Stderr)
 	}
 	ledger := parseLedger(t, jsonRun.Stdout)
@@ -60,7 +61,7 @@ func TestD08_ClientAdapterContracts(t *testing.T) {
 	schemaProvider := d08Provider(t, `{"codename":"amber-orbit"}`)
 	schemaRun := d08Run(t, home, schemaProvider.URL(), []string{"exec", "--output-schema", schema, "d08 schema"}, "")
 	var structured map[string]any
-	if schemaRun.Err != nil || json.Unmarshal([]byte(strings.TrimSpace(schemaRun.Stdout)), &structured) != nil || strings.Contains(schemaRun.Stdout, "Tool attempt failures") {
+	if schemaRun.ExitCode != 1 || json.Unmarshal([]byte(strings.TrimSpace(schemaRun.Stdout)), &structured) != nil || strings.Contains(schemaRun.Stdout, "Tool attempt failures") {
 		t.Fatalf("output schema: err=%v stdout=%q stderr=%q", schemaRun.Err, schemaRun.Stdout, schemaRun.Stderr)
 	}
 	d08AssertProvider(t, schemaProvider)
@@ -83,7 +84,7 @@ func TestD08_ClientAdapterContracts(t *testing.T) {
 
 	resumeProvider := d08Provider(t, "resume done")
 	resumeRun := d08Run(t, home, resumeProvider.URL(), []string{"exec", "--last", "continue"}, "")
-	if resumeRun.Err != nil || !strings.Contains(resumeRun.Stdout, "resume done") {
+	if resumeRun.ExitCode != 1 || !strings.Contains(resumeRun.Stdout, "resume done") {
 		t.Fatalf("resume --last: err=%v stdout=%q stderr=%q", resumeRun.Err, resumeRun.Stdout, resumeRun.Stderr)
 	}
 	requests := resumeProvider.Snapshot()
@@ -102,6 +103,36 @@ func d08Provider(t *testing.T, reply string) *providertest.Server {
 	}}, providertest.ReplyStep(reply))
 	t.Cleanup(provider.Close)
 	return provider
+}
+
+// A Plan mode refusal never reaches an approver, and still fails the run.
+func TestD08_PlanModeRefusalExitsNonzero(t *testing.T) {
+	provider := providertest.NewScripted(t,
+		providertest.NativeToolCallStep("d08-write", "edit", map[string]any{"path": "new.txt", "content": "x"}),
+		providertest.ReplyStep("done"),
+	)
+	defer provider.Close()
+	result := runExec(t, newHome(t, provider.URL()), provider.URL(), "write new.txt", "--mode=plan")
+	failures := parseLedger(t, result.Stdout).failures()
+	if result.ExitCode != 1 || len(failures) != 1 || failures[0].Kind != "denied" {
+		t.Fatalf("exit=%d failures=%+v stderr=%s", result.ExitCode, failures, result.Stderr)
+	}
+}
+
+// A refusal inside a sub-agent fails the run as well.
+func TestD08_SubagentRefusalExitsNonzero(t *testing.T) {
+	provider := providertest.NewScripted(t,
+		managedToolStep("d08-delegate", "delegate_task", map[string]any{"tasks": []map[string]any{{"label": "w", "prompt": "write new.txt"}}}),
+		providertest.NativeToolCallStep("d08-child", "edit", map[string]any{"path": "new.txt", "content": "x"}),
+		providertest.ReplyStep("child done"),
+		providertest.ReplyStep("done"),
+	)
+	defer provider.Close()
+	result := runExec(t, newHome(t, provider.URL()), provider.URL(), "delegate it", "--allow", "delegate_task")
+	if result.ExitCode != 1 || !strings.Contains(result.Stdout, "child tool call denied") {
+		t.Fatalf("exit=%d stdout=%s stderr=%s", result.ExitCode, result.Stdout, result.Stderr)
+	}
+	provider.AssertExhausted(t)
 }
 
 func d08Run(t *testing.T, home testHome, providerURL string, args []string, input string) clitest.Result {

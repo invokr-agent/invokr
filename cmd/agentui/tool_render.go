@@ -54,14 +54,18 @@ type genericRenderer struct{}
 
 func (genericRenderer) Summary(m message, width int) string {
 	line := settledToolLine(m, width)
-	if text := strings.TrimRight(m.toolOutput, "\n"); text != "" {
-		line += "\n" + foldIndicator(strings.Count(text, "\n")+1, width)
+	text, summary := readableResult(m)
+	if text = strings.TrimRight(text, "\n"); text == "" {
+		return line
 	}
-	return line
+	return line + "\n" + foldLine(cmp.Or(summary, moreLines(strings.Count(text, "\n")+1)), width)
 }
 
 func (genericRenderer) Detail(m message, width int) string {
 	text, file := resultBlock(m)
+	if file == "" {
+		text = wrapText(text, max(1, width-4))
+	}
 	return withOutputBlock(settledToolLine(m, width), text, file, width, 0)
 }
 
@@ -113,8 +117,14 @@ func shellText(output string) string {
 	var res struct {
 		Stdout *string `json:"stdout"`
 		Stderr string  `json:"stderr"`
+		ID     string  `json:"process_id"`
+		Log    string  `json:"log_path"`
 	}
-	if err := json.Unmarshal([]byte(output), &res); err != nil || res.Stdout == nil {
+	err := json.Unmarshal([]byte(output), &res)
+	if err == nil && res.ID != "" && res.Log != "" {
+		return "started in the background (/ps)"
+	}
+	if err != nil || res.Stdout == nil {
 		return plainTokfMarker(exitCodeLine.ReplaceAllString(output, ""))
 	}
 	streams := []string{strings.TrimRight(*res.Stdout, "\n"), strings.TrimRight(res.Stderr, "\n")}
@@ -213,7 +223,7 @@ func (t todoRenderer) Summary(m message, width int) string {
 		return line
 	}
 	rows := toolcore.MapSlice(items, func(item todoArgItem) string {
-		return "    " + todoGlyph(item.Status) + " " + ui.Invokr.Muted.Render(ansi.Truncate(item.Task, max(1, width-8), "…"))
+		return "    " + todoGlyph(item.Status) + " " + ui.Invokr.Muted.Render(ansi.Truncate(strutil.VisibleControls(item.Task), max(1, width-8), "…"))
 	})
 	return line + "\n" + strings.Join(rows, "\n")
 }
@@ -258,8 +268,10 @@ func tailLines(text string, n int) ([]string, int) {
 	return lines[len(lines)-n:], len(lines) - n
 }
 
-func foldIndicator(hidden, width int) string {
-	return "    " + ui.Invokr.Muted.Render(ansi.Truncate("▸ "+moreLines(hidden), max(1, width-4), "…"))
+func foldIndicator(hidden, width int) string { return foldLine(moreLines(hidden), width) }
+
+func foldLine(text string, width int) string {
+	return "    " + ui.Invokr.Muted.Render(ansi.Truncate("▸ "+strutil.VisibleControls(text), max(1, width-4), "…"))
 }
 
 func withOutputBlock(line, output, file string, width, maxLines int) string {
@@ -277,6 +289,9 @@ func withOutputBlock(line, output, file string, width, maxLines int) string {
 // one, otherwise the info string of a code fence wrapping the result. Neither
 // known leaves the block plain muted text, exactly as before.
 func resultBlock(m message) (text, file string) {
+	if readable, _ := readableResult(m); readable != m.toolOutput {
+		return readable, ""
+	}
 	text, file = m.toolOutput, outputFile(m.toolArgs)
 	var lang string
 	if text, lang = stripFence(text); lang != "" {
@@ -321,18 +336,27 @@ func stripFence(text string) (string, string) {
 // cappedLines indents and styles each line of text, truncating to the pane
 // width and capping the count (0 = uncapped) with a fold indicator.
 func cappedLines(text string, width, maxLines int, style func(string) string) []string {
-	lines := strings.Split(text, "\n")
+	lines := strings.Split(strutil.VisibleControls(ansi.Strip(text)), "\n") // colours a tool printed are dropped
 	truncated := 0
 	if maxLines > 0 && len(lines) > maxLines {
 		truncated, lines = len(lines)-maxLines, lines[:maxLines]
 	}
 	for i, l := range lines {
-		lines[i] = "    " + style(ansi.Truncate(l, max(1, width-4), "…"))
+		lines[i] = "    " + style(ansi.Truncate(expandTabs(l), max(1, width-4), "…"))
 	}
 	if truncated > 0 {
 		lines = append(lines, foldIndicator(truncated, width))
 	}
 	return lines
+}
+
+// expandTabs keeps the indentation of code: the highlighter drops tabs.
+func expandTabs(line string) string {
+	cells := strings.Split(line, "\t")
+	for i, cell := range cells[:len(cells)-1] {
+		cells[i] = cell + strings.Repeat(" ", tuikit.TabWidth-ansi.StringWidth(cell)%tuikit.TabWidth)
+	}
+	return strings.Join(cells, "")
 }
 
 func moreLines(n int) string {

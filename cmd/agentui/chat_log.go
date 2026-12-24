@@ -38,6 +38,7 @@ type message struct {
 	toolID, toolName, toolArgs string
 	toolStatus                 toolStatus
 	restored                   bool // rebuilt from a saved session on resume
+	waiting                    bool // its approval is in the queue
 	// toolProgressLine is the latest incremental status a running tool
 	// reported (EventToolProgress); shown beside the live elapsed.
 	toolProgressLine    string
@@ -124,9 +125,9 @@ func (c *chatLog) appendTranscript(item turn.TranscriptMessage) {
 }
 
 // savedToolBlock is a settled tool block rebuilt from a call's saved evidence.
-// Only a shell command is kept on disk, so other tools show their name alone.
+// Results are not kept on disk, so there is nothing to unfold.
 func savedToolBlock(call turn.ExecutionEvidence) message {
-	msg := message{role: "tool", toolID: call.CallID, toolName: call.Tool, toolStatus: toolDone, toolCode: call.Code, restored: true}
+	msg := message{role: "tool", toolID: call.CallID, toolName: call.Tool, toolStatus: toolDone, toolCode: call.Code, toolArgs: call.Arguments, restored: true}
 	if call.Command != "" {
 		args, _ := json.Marshal(map[string]string{"command": call.Command})
 		msg.toolArgs = string(args)
@@ -135,6 +136,10 @@ func savedToolBlock(call turn.ExecutionEvidence) message {
 		msg.toolStatus = toolFailed
 	}
 	return msg
+}
+
+func (c *chatLog) toolRunning() bool {
+	return slices.ContainsFunc(c.messages, func(m message) bool { return m.role == "tool" && m.text == "" && m.toolStatus == toolRunning })
 }
 
 func (c *chatLog) Len() int { return len(c.messages) }
@@ -353,7 +358,7 @@ func (c *chatLog) executionHistory(start uint64, failures []turn.ToolOutcome, ev
 	return ansi.Truncate(historyHeader, width, "…") + "\n" + strings.Join(rows, "\n")
 }
 
-const historyHeader = "Execution history — not final task status; does not establish full task verification"
+const historyHeader = "Execution history — what ran in this turn; it does not prove that the task is done"
 
 // recordedGlyph marks and colours a row the way the transcript blocks do:
 // anything that did not complete reads as a failure.
@@ -494,10 +499,8 @@ func (c *chatLog) applyTextEvent(ev events.Event) bool {
 	switch {
 	case ev.Type == events.EventReasoning && ev.Reasoning != nil:
 		c.appendReasoning(ev.Reasoning.Text)
-	case ev.Type == events.EventNotice && ev.Notice != nil && ev.Notice.Text == events.StreamRetryNotice:
-		c.noteStreamRetry()
 	case ev.Type == events.EventNotice && ev.Notice != nil:
-		c.Append(message{role: "tool", text: ev.Notice.Text})
+		c.appendNotice(ev.Notice.Text)
 	case ev.Type == events.EventSteered && ev.Notice != nil:
 		c.Append(message{role: "user", text: ev.Notice.Text})
 	default:
@@ -506,10 +509,29 @@ func (c *chatLog) applyTextEvent(ev events.Event) bool {
 	return true
 }
 
+func (c *chatLog) appendNotice(text string) {
+	if text == events.StreamRetryNotice {
+		c.noteStreamRetry()
+		return
+	}
+	if strings.HasPrefix(text, events.LengthLimitNotice) {
+		c.dropPartialReply()
+		if last := c.Last(); last != nil && last.role == "tool" && strings.HasPrefix(last.text, events.LengthLimitNotice) {
+			c.messages = c.messages[:len(c.messages)-1] // the new line counts the old one
+		}
+	}
+	c.appendAboveReply(message{role: "tool", text: text})
+}
+
 // appendReasoning adds a step's reasoning in full. It arrives once the reply is
 // complete, so on a final turn it goes above the answer already streamed.
 func (c *chatLog) appendReasoning(text string) {
-	c.Append(message{role: "reasoning", text: strings.TrimSpace(text)})
+	c.appendAboveReply(message{role: "reasoning", text: strings.TrimSpace(text)})
+}
+
+// appendAboveReply keeps a reply that is still streaming last, and so in one piece.
+func (c *chatLog) appendAboveReply(msg message) {
+	c.Append(msg)
 	if n := len(c.messages); n > 1 && c.messages[n-2].role == "assistant" && c.messages[n-2].streaming {
 		c.messages[n-2], c.messages[n-1] = c.messages[n-1], c.messages[n-2]
 	}
@@ -519,9 +541,7 @@ func (c *chatLog) appendReasoning(text string) {
 // partial reply is dropped, since the retry streams a fresh one, and a single
 // line counts the retries instead of one line per attempt.
 func (c *chatLog) noteStreamRetry() {
-	if last := c.Last(); last != nil && last.role == "assistant" && last.streaming {
-		c.messages = c.messages[:len(c.messages)-1]
-	}
+	c.dropPartialReply()
 	if last := c.Last(); last != nil && last.role == "tool" && strings.HasPrefix(last.text, streamRetryLine) {
 		last.retries++
 		last.text = fmt.Sprintf("%s (%d)", streamRetryLine, last.retries)
@@ -529,6 +549,26 @@ func (c *chatLog) noteStreamRetry() {
 		return
 	}
 	c.Append(message{role: "tool", text: streamRetryLine, retries: 1})
+}
+
+// keepCutReply keeps the last reply the output limit cut short: the closing
+// message was streamed behind it and would replace it.
+func (c *chatLog) keepCutReply(closing string) {
+	last := c.Last()
+	if last == nil || last.role != "assistant" || !last.streaming {
+		return
+	}
+	cut, ok := strings.CutSuffix(last.text, closing)
+	if cut = strings.TrimSpace(cut); ok && cut != "" && !strings.Contains(closing, cut) {
+		last.text, last.streaming = cut, false
+		last.version++
+	}
+}
+
+func (c *chatLog) dropPartialReply() {
+	if last := c.Last(); last != nil && last.role == "assistant" && last.streaming {
+		c.messages = c.messages[:len(c.messages)-1]
+	}
 }
 
 const streamRetryLine = "reply cut off · retrying"

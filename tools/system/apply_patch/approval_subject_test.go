@@ -17,6 +17,9 @@ func TestPatchApprovalCarriesPathSubject(t *testing.T) {
 	if req.Subject != "docs/one.md docs/.hidden.md" {
 		t.Fatalf("subject = %q", req.Subject)
 	}
+	if got := describePatchChanges([]plannedFileChange{{displayPath: "a\nb", action: "delete"}}); got != "delete a ␊ b" {
+		t.Fatalf("a file takes more than one line: %q", got)
+	}
 }
 
 // apply_patch declares approval policy "ask", and the Approve hook is the sole

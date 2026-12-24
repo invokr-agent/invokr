@@ -21,6 +21,7 @@ import (
 	"github.com/invokr-agent/invokr/platform/events"
 	"github.com/invokr-agent/invokr/support/fsutil"
 	"github.com/invokr-agent/invokr/support/mathutil"
+	"github.com/invokr-agent/invokr/support/strutil"
 	"github.com/invokr-agent/invokr/tools/core"
 	"github.com/invokr-agent/invokr/tools/core/sandbox"
 	"github.com/invokr-agent/invokr/tools/system/shell"
@@ -151,13 +152,13 @@ func tmuxApproval(plan preparedTmux) core.ApprovalDecision {
 		return core.Ask(approval.Request{
 			Tool: tmuxToolName, Tier: constants.ShellTierWrite, Reason: "opening a tmux session executes code in the namespace sandbox with host network, or on the host where sandboxing is unavailable",
 			Summary: fmt.Sprintf("Open tmux session running: %s", plan.args.Command),
-			Details: fmt.Sprintf("Command: %s\nWorking directory: %s", plan.args.Command, plan.cwd),
+			Details: fmt.Sprintf("Command: %s\nWorking directory: %s", strutil.OneLine(plan.args.Command), strutil.OneLine(plan.cwd)),
 		})
 	case "send":
 		return core.Ask(approval.Request{
 			Tool: tmuxToolName, Tier: constants.ShellTierWrite, Reason: "sending keys can execute commands in the session's sandbox, or on the host where sandboxing is unavailable",
 			Summary: fmt.Sprintf("Send keys to %s: %s", plan.args.Session, strings.Join(plan.args.Keys, " ")),
-			Details: fmt.Sprintf("Session: %s\nKeys: %s", plan.args.Session, strings.Join(plan.args.Keys, " ")),
+			Details: fmt.Sprintf("Session: %s\nKeys: %s", strutil.OneLine(plan.args.Session), strutil.OneLine(strings.Join(plan.args.Keys, " "))),
 		})
 	case "kill":
 		if hostServer.Load() {
