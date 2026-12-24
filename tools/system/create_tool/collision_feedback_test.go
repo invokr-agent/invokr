@@ -19,7 +19,7 @@ func TestCollisionFeedbackPreservesExistingTool(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	err := installStagedTool(stage, live, false)
+	_, err := installStagedTool(stage, live, false)
 	if err == nil {
 		t.Fatal("collision accepted")
 	}
@@ -32,7 +32,7 @@ func TestCollisionFeedbackPreservesExistingTool(t *testing.T) {
 	if err != nil || string(old) != "old" {
 		t.Fatalf("live changed: %s %v", old, err)
 	}
-	if err := installStagedTool(stage, live, true); err != nil {
+	if _, err := installStagedTool(stage, live, true); err != nil {
 		t.Fatal(err)
 	}
 	updated, err := os.ReadFile(filepath.Join(live, "main.py"))

@@ -153,7 +153,8 @@ func executeCreateTool(ctx context.Context, deps core.CallerDeps, args createToo
 	if err := toolbox.ValidateToolDir(stagingDir, cfg); err != nil {
 		return "", fmt.Errorf("validate staged tool: %w", err)
 	}
-	if err := installStagedTool(stagingDir, toolDir, args.Overwrite); err != nil {
+	notice, err := installStagedTool(stagingDir, toolDir, args.Overwrite)
+	if err != nil {
 		return "", err
 	}
 
@@ -164,25 +165,22 @@ func executeCreateTool(ctx context.Context, deps core.CallerDeps, args createToo
 		Created bool   `json:"created"`
 		Name    string `json:"name"`
 		Dir     string `json:"dir"`
-	}{Created: true, Name: args.Name, Dir: toolDir})
+		Notice  string `json:"notice,omitempty"`
+	}{Created: true, Name: args.Name, Dir: toolDir, Notice: notice})
 }
 
-func installStagedTool(stagingDir, toolDir string, overwrite bool) error {
+func installStagedTool(stagingDir, toolDir string, overwrite bool) (string, error) {
 	unlock, err := toolbox.LockToolDirs(filepath.Dir(toolDir))
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer unlock()
 	_, statErr := os.Stat(toolDir)
 	if statErr != nil && !os.IsNotExist(statErr) {
-		return fmt.Errorf("stat existing tool: %w", statErr)
+		return "", fmt.Errorf("stat existing tool: %w", statErr)
 	}
 	if statErr == nil && !overwrite {
-		return fmt.Errorf("tool %q already exists; pass overwrite:true to replace it. Retry the same full definition with overwrite:true inside it: tools {\"action\":\"create\",\"definition\":{\"name\":%q,\"overwrite\":true,...}}. If create_tool is directly exposed, call create_tool with that full definition instead. Do not repeat create without the flag", filepath.Base(toolDir), filepath.Base(toolDir))
+		return "", fmt.Errorf("tool %q already exists; pass overwrite:true to replace it. Retry the same full definition with overwrite:true inside it: tools {\"action\":\"create\",\"definition\":{\"name\":%q,\"overwrite\":true,...}}. If create_tool is directly exposed, call create_tool with that full definition instead. Do not repeat create without the flag", filepath.Base(toolDir), filepath.Base(toolDir))
 	}
-	leftover, err := toolbox.ReplaceToolDir(stagingDir, toolDir)
-	if err == nil && leftover != "" {
-		err = fmt.Errorf("tool installed, but the old copy could not be deleted, remove %s", leftover)
-	}
-	return err
+	return toolbox.ReplaceToolDir(stagingDir, toolDir)
 }

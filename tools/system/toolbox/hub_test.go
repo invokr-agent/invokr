@@ -135,6 +135,35 @@ func TestInstallRestoresSecretsAfterCrashedSwap(t *testing.T) {
 	assertOnlyTool(t, app.Toolbox.Dir)
 }
 
+func TestReinstallNamesOlderCopiesAndKeepsThem(t *testing.T) {
+	app, tool, live := installedHubTool(t)
+	for _, state := range []string{"live", "missing"} {
+		if state == "missing" {
+			if err := os.RemoveAll(live); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for dir, file := range map[string]string{".x-staging-1-backup": secretsFile, ".x-staging-2-backup": "main.py"} {
+			dir = filepath.Join(app.Toolbox.Dir, dir)
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			writeTree(t, dir, map[string]string{file: "old"})
+		}
+		notice, err := InstallHubTool(app, tool, "ask")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for dir, file := range map[string]string{".x-staging-1-backup": secretsFile, ".x-staging-2-backup": "main.py"} {
+			dir = filepath.Join(app.Toolbox.Dir, dir)
+			if !strings.Contains(notice, dir) {
+				t.Errorf("%s: notice = %q, want it to name %s", state, notice, dir)
+			}
+			assertFile(t, filepath.Join(dir, file), "old")
+		}
+	}
+}
+
 func TestInstallNamesOldCopyItCannotDelete(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores directory permissions")

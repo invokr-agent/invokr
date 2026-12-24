@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/invokr-agent/invokr/capability/skills/hub"
 	"github.com/invokr-agent/invokr/config"
@@ -88,7 +89,7 @@ func InstallHubTool(app config.AppConfig, tool HubTool, approval string) (string
 	}
 	shipped := manifestHosts(staging)
 	reset := slices.DeleteFunc(manifestHosts(dst), func(host string) bool { return slices.Contains(shipped, host) })
-	leftover, err := ReplaceToolDir(staging, dst)
+	leftovers, err := ReplaceToolDir(staging, dst)
 	if err != nil {
 		return "", err
 	}
@@ -96,8 +97,8 @@ func InstallHubTool(app config.AppConfig, tool HubTool, approval string) (string
 	if len(reset) > 0 {
 		notice = fmt.Sprintf("; no longer allows %q: if you set that host, edit the tool's files again", reset)
 	}
-	if leftover != "" {
-		notice += fmt.Sprintf("; the old copy could not be deleted, remove %s", leftover)
+	if leftovers != "" {
+		notice += "; " + leftovers
 	}
 	return notice, nil
 }
@@ -163,17 +164,27 @@ func restoreBackup(toolDir string) error {
 	if _, err := os.Lstat(toolDir); !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	root, name := filepath.Split(toolDir)
-	backups, err := fs.Glob(os.DirFS(root), "."+name+"-staging-*-backup")
+	backups, err := toolBackups(toolDir)
 	if err != nil || len(backups) != 1 {
 		return err
 	}
-	return os.Rename(filepath.Join(root, backups[0]), toolDir)
+	return os.Rename(backups[0], toolDir)
+}
+
+// toolBackups lists the copies of toolDir that ReplaceToolDir left behind.
+func toolBackups(toolDir string) ([]string, error) {
+	root, name := filepath.Split(toolDir)
+	backups, err := fs.Glob(os.DirFS(root), "."+name+"-staging-*-backup")
+	for i, dir := range backups {
+		backups[i] = filepath.Join(root, dir)
+	}
+	return backups, err
 }
 
 // ReplaceToolDir renames stagingDir to toolDir, restoring the previous tool if that fails.
-// Callers hold LockToolDirs. leftover is the previous tool's new path when it could not be deleted.
-func ReplaceToolDir(stagingDir, toolDir string) (leftover string, err error) {
+// Callers hold LockToolDirs. The notice names old copies still on disk. They are never deleted here, as one may hold
+// the only copy of the tool's secrets.
+func ReplaceToolDir(stagingDir, toolDir string) (notice string, err error) {
 	backupDir := stagingDir + "-backup"
 	if err := os.Rename(toolDir, backupDir); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", fmt.Errorf("backup existing tool: %w", err)
@@ -185,8 +196,9 @@ func ReplaceToolDir(stagingDir, toolDir string) (leftover string, err error) {
 		}
 		return "", err
 	}
-	if os.RemoveAll(backupDir) != nil {
-		return backupDir, nil
+	_ = os.RemoveAll(backupDir) // named below if it is still there
+	if backups, _ := toolBackups(toolDir); len(backups) > 0 {
+		return "old copies remain, check them for saved secrets before you delete them: " + strings.Join(backups, ", "), nil
 	}
 	return "", nil
 }
