@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/invokr-agent/invokr/capability/memory/zerfoo"
+	"github.com/invokr-agent/invokr/clients"
 	"github.com/invokr-agent/invokr/config"
 	"github.com/invokr-agent/invokr/constants"
 	toolcore "github.com/invokr-agent/invokr/tools/core"
@@ -110,7 +111,7 @@ func doctorStatus(style renderer, status string) string {
 // checkProvider probes the OpenAI-compatible /models endpoint and returns the
 // served model ids so checkModel can reuse them.
 func checkProvider(ctx context.Context, p config.ProviderConfig) ([]string, checkResult) {
-	url := strings.TrimSuffix(p.BaseURL, "/") + "/models"
+	url := clients.Root(p.BaseURL) + "/v1/models"
 	fixURL := "start the provider or fix provider.base_url (--base-url / INVOKR_BASE_URL)"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {

@@ -71,6 +71,11 @@ func TestCheckProviderAndModel(t *testing.T) {
 	if got := checkModel("", ids); got.status != "ok" || !strings.Contains(got.detail, "local-model") {
 		t.Fatalf("expected empty model to fall back to first served, got %+v", got)
 	}
+	for _, base := range []string{server.URL, server.URL + "/", server.URL + "/v1/"} {
+		if _, res := checkProvider(context.Background(), config.ProviderConfig{BaseURL: base}); res.status != "ok" {
+			t.Errorf("base URL %q works in the client, doctor says %+v", base, res)
+		}
+	}
 	missing := checkModel("other-model", ids)
 	if missing.status != "fail" || missing.remedy == "" {
 		t.Fatalf("expected missing model to fail with a remedy, got %+v", missing)
