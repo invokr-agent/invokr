@@ -60,13 +60,14 @@ const toolCallFailedAnswer = "I couldn't complete that — my tool call kept com
 const maxEmptyCompletionRetries = 1
 
 // lengthRetryNudge is sent with the no-thinking length retry so the model
-// answers instead of re-opening the reasoning that just got cut.
-const lengthRetryNudge = "Your previous reply hit the output limit before any tool call. Your plan is above; do not re-plan or explain it. Act on it now: make the next tool call, writing any code you drafted directly into edit arguments, one file per call."
+// answers instead of re-opening the reasoning that just got cut. It must also
+// fit text-only tasks: a model told to call a tool goes looking for one.
+const lengthRetryNudge = "Your previous reply hit the output limit. Your plan is above; do not re-plan or explain it. Do the next step now: if it needs a tool, make the tool call, writing any code you drafted directly into edit arguments, one file per call; otherwise write the answer."
 
 // lengthRetryNudgeNoPlan replaces it when the cut reply could not be kept (no
 // context headroom, e.g. a cut at the context window rather than the output cap):
 // the model must not be told its plan is above when it is not.
-const lengthRetryNudgeNoPlan = "Your previous reply hit the output limit before any tool call. Keep reasoning short and make the next tool call now, writing any code directly into edit arguments, one file per call."
+const lengthRetryNudgeNoPlan = "Your previous reply hit the output limit. Keep reasoning short and do the next step now: if it needs a tool, make the tool call, writing any code directly into edit arguments, one file per call; otherwise write the answer."
 
 const emptyCompletionNudge = "Your previous response was empty. Answer the user's question directly using what you already know, or make a tool call if you still need information."
 
