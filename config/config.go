@@ -326,10 +326,11 @@ type MemoryConfig struct {
 	Zerfoo     ZerfooMemoryConfig `json:"zerfoo,omitempty"`
 	RecallGate RecallGateConfig   `json:"recall_gate,omitempty"`
 	Forgetting ForgettingConfig   `json:"forgetting,omitempty"`
-	// DisableSessionTitles turns off the one short model call made at shutdown
-	// to label a session for the --resume picker. Zero value keeps titles on;
-	// set it when that per-run cost is unwanted (or to keep a scripted provider
-	// from seeing the extra call).
+	// DisableSessionTitles turns off the label a session gets after its first
+	// turn. It takes one short background model call, except on a local
+	// provider, where the first user line is the title. Zero value keeps titles
+	// on; set it when that cost is unwanted (or to keep a scripted provider from
+	// seeing the extra call).
 	DisableSessionTitles bool `json:"disable_session_titles,omitempty" env:"INVOKR_MEMORY_DISABLE_SESSION_TITLES"`
 }
 

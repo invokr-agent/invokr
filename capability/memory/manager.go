@@ -55,7 +55,7 @@ type TieredManager struct {
 	ownsWorker bool
 	zerfoo     config.ZerfooMemoryConfig
 	forgetting config.ForgettingConfig
-	// noTitles disables session titling at shutdown.
+	// noTitles disables the session title set after the first turn.
 	noTitles bool
 	events   events.Dispatcher
 	curator  *curator

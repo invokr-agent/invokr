@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -298,6 +299,19 @@ func (c *Client) activeProvider() (typ, baseURL string) {
 		return provider.Type, strings.TrimSpace(provider.BaseURL)
 	}
 	return compatProviderType, strings.TrimSpace(c.BaseURL)
+}
+
+// Local reports whether requests go to a server on this machine or a private
+// network, judged by the host name alone.
+func (c *Client) Local() bool {
+	_, base := c.activeProvider()
+	u, err := url.Parse(base)
+	if err != nil {
+		return false
+	}
+	host := u.Hostname()
+	ip, _ := netip.ParseAddr(host)
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsUnspecified() || host == "localhost" || host == "host.docker.internal" || strings.HasSuffix(host, ".local")
 }
 
 // getJSON GETs endpoint into out. found is false on 404/405 so optional
