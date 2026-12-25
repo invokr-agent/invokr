@@ -168,6 +168,41 @@ func TestLengthCutRetryRecoversTheAnswer(t *testing.T) {
 	}
 }
 
+// TestLengthRetryNudgeFitsTextAndToolTasks: a review or summary cut on the
+// output limit must be allowed to answer in text, and a coding turn must still
+// be told to act, whether or not the cut plan was kept.
+func TestLengthRetryNudgeFitsTextAndToolTasks(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cut      *inference.Response
+		planKept bool
+	}{
+		"plan kept":    {cutReasoningResponse("Draft of the review."), true},
+		"plan dropped": {lengthCutResponse(""), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			provider := &scriptedProvider{outputs: []*inference.Response{tc.cut, {Message: inference.Message{Content: substantiveAnswer}}}}
+			gateway := testModelGateway(provider)
+			setLlamaReasoning(t, gateway)
+			gateway.events = events.NewOrderedDispatcher(zap.NewNop())
+
+			output, _, err := gateway.complete(context.Background(), []inference.Message{inference.UserMessage("summarize these notes")}, "s1", false, false, 0)
+			if err != nil || provider.calls != 2 || output.content != substantiveAnswer {
+				t.Fatalf("calls=%d output=%#v err=%v, want the text answer accepted", provider.calls, output, err)
+			}
+			sent := provider.requests[1].Messages
+			nudge := sent[len(sent)-2].Content // the no-thinking prefill is last
+			for _, want := range []string{"if it needs a tool, make the tool call", "directly into edit arguments, one file per call", "otherwise write the answer"} {
+				if !strings.Contains(nudge, want) {
+					t.Errorf("nudge = %q, want it to contain %q", nudge, want)
+				}
+			}
+			if got := strings.Contains(nudge, "Your plan is above"); got != tc.planKept {
+				t.Errorf("nudge = %q, claims a kept plan = %v, want %v", nudge, got, tc.planKept)
+			}
+		})
+	}
+}
+
 // TestTruncatedWrapUpIsNotAnAnswer covers the other half of the S2 failure: the
 // wrap-up completion was itself cut mid-sentence, and that severed prose was
 // shipped as the final answer.
