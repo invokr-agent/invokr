@@ -264,11 +264,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.updateToolToggle(toggle)
 		return m, nil
 	}
-	// An open approval dialog owns the keys, and a paste is no exception: left
-	// alone it lands on the parked draft the box only re-draws, and an image
-	// path would attach to a turn that cannot run yet.
-	if _, isPaste := msg.(tea.PasteMsg); isPaste && m.pendingApprovals() > 0 {
-		return m, nil
+	if paste, ok := msg.(tea.PasteMsg); ok {
+		if cmd, handled := m.updateModalPaste(paste); handled {
+			return m, cmd
+		}
 	}
 	if updated, cmd, ok := m.updateImageMsg(msg); ok {
 		return updated, cmd
@@ -288,6 +287,26 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return updated, tea.Batch(cmd, next)
 	}
 	return m.update(msg)
+}
+
+// updateModalPaste gives a paste to whatever owns the keys: left alone it lands
+// unseen on the draft behind it, and an image path would attach to a turn that
+// cannot run yet. The settings form and a picker's filter take it; an approval,
+// a popup and the log view swallow it like any stray key.
+func (m *model) updateModalPaste(msg tea.PasteMsg) (tea.Cmd, bool) {
+	if m.settings.open {
+		return m.updateSettings(msg), true
+	}
+	if m.pendingApprovals() > 0 || m.overlay.IsOpen() || m.logPanel.mode == modeLogs {
+		return nil, true
+	}
+	for _, picker := range []*listPicker{&m.modelPicker, &m.skillPicker, &m.palette} {
+		if picker.open {
+			picker.paste(msg.Content)
+			return nil, true
+		}
+	}
+	return nil, false
 }
 
 func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {

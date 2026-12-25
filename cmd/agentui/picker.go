@@ -50,6 +50,19 @@ func (p *listPicker) updateKey(msg tea.KeyPressMsg, onChoose func(string)) bool 
 	return true
 }
 
+// maxFilterPaste caps a pasted filter: the list filters again on every rune.
+const maxFilterPaste = 200
+
+// paste types the first line into the filter key by key: the list takes only
+// keys, and a whole word such as "up" in one of them would read as that key.
+func (p *listPicker) paste(text string) {
+	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+	runes := []rune(strings.TrimSpace(line))
+	for _, r := range runes[:min(len(runes), maxFilterPaste)] {
+		p.list.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+}
+
 func (p *listPicker) view(width int) string {
 	head := ui.Invokr.Accent.Render("filter ") + ui.Invokr.Text.Render(p.list.Query()) + "  " + ui.Invokr.Muted.Render(p.list.Counter())
 	footer := ui.Invokr.Muted.Render(p.footer)
