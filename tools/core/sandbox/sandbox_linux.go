@@ -299,7 +299,8 @@ func writeSandboxScript(plan Plan, toolDir string) (string, func(), error) {
 	// the old root onto the new root at the same path, then lazily unmount
 	// the (now topmost) old layer.
 	b.WriteString("cd \"$ROOT\"\npivot_root . .\numount -l . 2>/dev/null || true\n")
-	fmt.Fprintf(&b, "cd %s\nPATH=\"$INVOKR_CALLER_PATH\"\nunset INVOKR_CALLER_PATH\nexec \"$@\"\n", shellEscape(toolDir))
+	// The command runs in a nested user namespace, still as uid 0.
+	fmt.Fprintf(&b, "cd %s\nNEST=$(command -v unshare)\nPATH=\"$INVOKR_CALLER_PATH\"\nunset INVOKR_CALLER_PATH\nexec \"$NEST\" --user --map-root-user -- \"$@\"\n", shellEscape(toolDir))
 
 	scriptPath := filepath.Join(root, ".sandbox-init.sh")
 	if err := os.WriteFile(scriptPath, []byte(b.String()), 0o700); err != nil {
@@ -378,7 +379,7 @@ func probeSandboxSupport() bool {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	args := slices.Concat(namespaceArgs, []string{"--net", "--mount-proc", "true"})
+	args := slices.Concat(namespaceArgs, []string{"--net", "--mount-proc", "unshare", "--user", "--map-root-user", "true"})
 	return exec.CommandContext(ctx, "unshare", args...).Run() == nil
 }
 
