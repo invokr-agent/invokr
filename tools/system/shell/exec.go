@@ -230,7 +230,9 @@ func sandboxPlan(bash string, plan preparedShellCommand) sandbox.Plan {
 		// removes the reason to reach for `git config` at all.
 		sb.RO = append(sb.RO, gitConfigFiles()...)
 		// The home that holds the key also holds the gh login: mount the key file only.
-		sb.RO = append(sb.RO, signingKeyFiles()...)
+		if !readOnlyGit && plan.tier != shellTierReadonly {
+			sb.RO = append(sb.RO, signingKeyFiles()...)
+		}
 	}
 	if readOnlyGit {
 		// Concat, not append: appending onto plan.roots could write into its backing array.
