@@ -90,6 +90,7 @@ type model struct {
 	heardAt         time.Time
 	compactingAt    time.Time
 	stopping        bool
+	sendOnStop      bool // esc stopped a compaction: the queue goes out next
 	recorded        func(width int) string
 	recordedWarning string
 	turnStart       uint64
@@ -378,6 +379,8 @@ func (m *model) updateControlKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool)
 		return m, nil, true
 	}
 	if m.sending || m.compacting {
+		// The queue line offers this esc as "stop and send" (see queuedArea).
+		m.sendOnStop = !m.compactingAt.IsZero() && len(m.queued) > 0
 		updated, cmd := m.handleInterrupt()
 		return updated, cmd, true
 	}
@@ -959,7 +962,14 @@ func (m *model) queuedArea() string {
 		folded[i] = fmt.Sprintf("%d \u2981 %s", i+1, strings.ReplaceAll(text, "\n", " "))
 	}
 	// The whole block is muted: it is pending, not part of the transcript.
-	return ui.Invokr.Muted.Render(fmt.Sprintf("%d queued \u00b7 joins after the next tool call, or sent when this turn ends\n%s", len(m.queued), strings.Join(folded, "\n")))
+	when := "joins after the next tool call, or sent when this turn ends"
+	if !m.compactingAt.IsZero() {
+		when = "waits while the chat is compacted \u00b7 esc stops that and sends it now"
+		if m.sending {
+			when = "waits while the chat is compacted \u00b7 esc stops the turn and sends it now"
+		}
+	}
+	return ui.Invokr.Muted.Render(fmt.Sprintf("%d queued \u00b7 %s\n%s", len(m.queued), when, strings.Join(folded, "\n")))
 }
 
 // inputBox frames the prompt in a rounded border. It replaces the filled
@@ -1318,9 +1328,12 @@ func (m *model) sendPrompt(text string) tea.Cmd {
 // response can react to the message before it. The rest stay queued, and the
 // flush chains through the turn this send ends. A stopped or failed turn leaves
 // the queue alone: those messages wait for the next Enter, so an interrupt
-// cannot spend a message the user did not re-confirm.
+// cannot spend a message the user did not re-confirm. An esc during a compaction
+// is that confirmation: the queue line says it sends.
 func (m *model) flushQueued(turnInterrupted bool, err error) tea.Cmd {
-	if turnInterrupted || err != nil || len(m.queued) == 0 {
+	confirmed := m.sendOnStop
+	m.sendOnStop = false
+	if (turnInterrupted || err != nil) && !confirmed || len(m.queued) == 0 {
 		return nil
 	}
 	text := m.queued[0]
@@ -1328,7 +1341,6 @@ func (m *model) flushQueued(turnInterrupted bool, err error) tea.Cmd {
 	return m.sendPrompt(text)
 }
 
-// A stopped compaction leaves the queue for the user to confirm.
 func (m *model) updateCompaction() (tea.Model, tea.Cmd) {
 	cancelled := m.stopping
 	if m.cancelSend != nil {

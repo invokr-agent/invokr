@@ -316,12 +316,10 @@ func (r *Runner) run(ctx context.Context, req RunRequest) (turnpkg.AgentResponse
 	defer cancelWork()
 
 	for turn := 0; r.turnAvailable(ctx, req, &budget, &state); turn++ {
-		// At the top, so the tools-off wrap-up never takes one.
-		r.injectSteered(ctx, req, &state)
 		r.applyPendingModel()
 		state.usage = state.usage.WithContextWindowTokens(r.providerContext.ContextWindowTokens())
 		turnStarted := time.Now()
-		state.messages, state.contextState = r.prepareAndStoreContext(workCtx, req.SessionID, state.messages, state.contextState)
+		r.prepareTurn(ctx, workCtx, req, &state)
 		modelTurn, err := r.modelTurn(workCtx, turn, req, &state)
 		if err != nil {
 			if reason, cut := r.cutByTimeBudget(ctx, started); cut {
@@ -746,6 +744,15 @@ func (r *Runner) compactNow(ctx context.Context, sessionID string) {
 	r.mu.Lock()
 	r.messages, r.contextState = messages, state
 	r.mu.Unlock()
+}
+
+// prepareTurn takes steered messages twice: before the compaction, so their size
+// counts toward its threshold, and after it, for those sent while it ran. The
+// tools-off wrap-up does not come through here, so it never takes one.
+func (r *Runner) prepareTurn(ctx, workCtx context.Context, req RunRequest, state *runState) {
+	r.injectSteered(ctx, req, state)
+	state.messages, state.contextState = r.prepareAndStoreContext(workCtx, req.SessionID, state.messages, state.contextState)
+	r.injectSteered(ctx, req, state)
 }
 
 func (r *Runner) prepareAndStoreContext(ctx context.Context, sessionID string, messages []inference.Message, state contextWindowState) ([]inference.Message, contextWindowState) {
