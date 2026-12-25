@@ -140,10 +140,21 @@ func processSpec(plan preparedShellCommand) (core.ProcessSpec, error) {
 		spec.Env = unsandboxedJVMEnv(plan, spec.Env)
 		return spec, nil
 	}
+	return sandboxSpec(bash, plan, spec.Args), nil
+}
+
+func sandboxSpec(bash string, plan preparedShellCommand, args []string) core.ProcessSpec {
 	sb := sandboxPlan(bash, plan)
-	spec = sandbox.ProcessSpec(sb, plan.cwd, spec.Args, plan.foreground)
+	signing, stop := startSigning(plan)
+	if signing != "" {
+		sb.RO = append(sb.RO, signing)
+	}
+	spec := sandbox.ProcessSpec(sb, plan.cwd, args, plan.foreground)
 	spec.Env = sandboxEnv(plan, sb)
-	return spec, nil
+	if signing != "" {
+		spec = withSigning(spec, signing, stop)
+	}
+	return spec
 }
 
 // sandboxPlan mounts the workspace roots read-write, the user cache
@@ -229,10 +240,6 @@ func sandboxPlan(bash string, plan preparedShellCommand) sandbox.Plan {
 		// the global config read-only gives it the user's real identity and
 		// removes the reason to reach for `git config` at all.
 		sb.RO = append(sb.RO, gitConfigFiles()...)
-		// The home that holds the key also holds the gh login: mount the key file only.
-		if !readOnlyGit && plan.tier != shellTierReadonly {
-			sb.RO = append(sb.RO, signingKeyFiles()...)
-		}
 	}
 	if readOnlyGit {
 		// Concat, not append: appending onto plan.roots could write into its backing array.
@@ -523,14 +530,4 @@ func gitConfigFiles() []string {
 		info, err := os.Stat(path)
 		return err != nil || !info.Mode().IsRegular()
 	})
-}
-
-// signingKeyFiles names the key this run's Invokr home holds. A run whose
-// stored identity cannot be read has already refused to start.
-func signingKeyFiles() []string {
-	identity, err := config.LoadGitIdentity(config.InvokrHomeDir())
-	if err != nil || identity.SigningKey == "" {
-		return nil
-	}
-	return []string{config.GitIdentityKeyPath(config.InvokrHomeDir())}
 }

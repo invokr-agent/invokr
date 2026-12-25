@@ -1,11 +1,13 @@
 package shell
 
 import (
+	"context"
 	"os"
 	"os/exec"
-	"slices"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/invokr-agent/invokr/capability/approval"
 	"github.com/invokr-agent/invokr/config"
@@ -86,46 +88,67 @@ func TestSandboxSignsCommits(t *testing.T) {
 	}
 }
 
-// git signs inside the sandbox only if it can read the key user.signingkey names;
-// the home holding it also holds the gh login, so only the key file is mounted.
-func TestSandboxMountsOnlyTheSigningKey(t *testing.T) {
-	home, ws := t.TempDir(), t.TempDir()
+// The sandbox sees the agent's directory, which is gone after the command, and
+// nothing of the Invokr home.
+func TestSandboxSigningAgent(t *testing.T) {
+	home, repo := signingRepo(t)
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp) // the shared scratch is below it
+	line := "cat " + config.GitIdentityKeyPath(home) + "; ls " + home + `; cd "$(dirname "$SSH_AUTH_SOCK")" && echo * && ssh-add -L && cat key.pub; echo x >/tmp/x
+ssh-keygen -q -Y sign -n git -f key.pub - </tmp/x; ssh-keygen -q -Y sign -n file -f key.pub - </tmp/x`
+	res := runSigningLine(t, repo, line, shellTierWrite, approval.Manual)
+	if strings.Contains(res.Stdout, "PRIVATE KEY") || strings.Count(res.Stdout, "BEGIN SSH SIGNATURE") != 1 ||
+		!strings.HasPrefix(res.Stdout, "agent key.pub\n") || strings.Count(res.Stdout, "ssh-ed25519 ") != 2 {
+		t.Fatalf("%+v", res)
+	}
+	spec, err := processSpec(preparedShellCommand{workspaceRoot: repo, cwd: repo, roots: []string{repo}, commands: []string{"git", "sleep"},
+		line: "sleep 60", tier: shellTierWrite, isolateEnv: true, foreground: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	_, _ = core.RunProcess(ctx, spec)
+	socket := strings.TrimPrefix(spec.Env[len(spec.Env)-1], "SSH_AUTH_SOCK=")
+	if _, err := os.Stat(filepath.Dir(socket)); !os.IsNotExist(err) || !filepath.IsAbs(socket) {
+		t.Fatalf("%s is left behind: %v", socket, err)
+	}
+	if left, _ := filepath.Glob(sharedTmpDir(repo) + "/invokr-sign-*"); len(left) != 0 {
+		t.Fatalf("left in the shared scratch: %v", left)
+	}
+}
+
+// Without a usable key only signing fails, with a hint; the key is not mounted.
+func TestSandboxWithoutUsableKey(t *testing.T) {
+	home, repo := signingRepo(t)
 	key := config.GitIdentityKeyPath(home)
-	if err := os.WriteFile(key, []byte("key material"), 0o600); err != nil {
-		t.Fatalf("write key: %v", err)
-	}
-	if err := fsutil.SaveJSON(config.GitIdentityPath(home),
-		config.GitIdentityConfig{Name: "octocat-bot", Email: "octocat-bot@example.com", SigningKey: config.GitIdentityKeyFileName}); err != nil {
-		t.Fatalf("save identity: %v", err)
-	}
-	t.Setenv("INVOKR_HOME", home)
-	plan := preparedShellCommand{workspaceRoot: ws, cwd: ws, mode: approval.Manual,
-		commands: []string{"git"}, line: "git commit -m x"}
-	sb := sandboxPlan("/bin/bash", plan)
-	if !slices.Contains(sb.RO, key) {
-		t.Fatalf("%s is not mounted read-only: %v", key, sb.RO)
-	}
-	for _, mounted := range slices.Concat(sb.RO, sb.RW, sb.Sealed, sb.PinnedRO) {
-		for _, broad := range []string{home, config.GitIdentityDir(home), config.GitIdentityPath(home)} {
-			if mounted == broad {
-				t.Fatalf("%s exposes more of the Invokr home than the key", mounted)
-			}
+	for _, name := range []string{"passphrase", "unreadable", "missing"} {
+		err := map[string]func() error{
+			"passphrase": exec.Command("ssh-keygen", "-q", "-p", "-N", "secret", "-f", key).Run,
+			"unreadable": func() error { return os.Chmod(key, 0) },
+			"missing":    func() error { return os.Remove(key) },
+		}[name]()
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if res := runSigningLine(t, repo, "git add -A && git checkout -q -B other", shellTierWrite, approval.Manual); res.ExitCode != 0 {
+			t.Fatalf("%s: %+v", name, res)
+		}
+		res := runSigningLine(t, repo, "cat "+key+"; git commit --allow-empty -m x", shellTierWrite, approval.Manual)
+		if res.ExitCode == 0 || strings.Contains(res.Stdout, "PRIVATE KEY") || SigningHint(res.Stderr) == "" {
+			t.Fatalf("%s: %+v", name, res)
 		}
 	}
 }
 
-// An identity that does not sign adds no key mount: the sandbox stays as it was.
-func TestSandboxMountsNoKeyWithoutSigning(t *testing.T) {
-	home, ws := t.TempDir(), t.TempDir()
+// An identity that does not sign gets no agent: the sandbox stays as it was.
+func TestSandboxWithoutSigningKey(t *testing.T) {
+	home, _ := signingRepo(t)
 	if err := fsutil.SaveJSON(config.GitIdentityPath(home),
 		config.GitIdentityConfig{Name: "octocat-bot", Email: "octocat-bot@example.com"}); err != nil {
 		t.Fatalf("save identity: %v", err)
 	}
-	t.Setenv("INVOKR_HOME", home)
-	plan := preparedShellCommand{workspaceRoot: ws, cwd: ws, mode: approval.Manual,
-		commands: []string{"git"}, line: "git commit -m x"}
-	sb := sandboxPlan("/bin/bash", plan)
-	if slices.Contains(sb.RO, config.GitIdentityKeyPath(home)) {
-		t.Fatalf("an identity with no signing key mounted the key file: %v", sb.RO)
+	if dir, _ := startSigning(preparedShellCommand{commands: []string{"git"}, tier: shellTierWrite}); dir != "" {
+		t.Fatalf("got an agent in %s", dir)
 	}
 }
