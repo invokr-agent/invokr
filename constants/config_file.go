@@ -9,4 +9,6 @@ const (
 	// ProfilesDirName is the directory under the Invokr home holding markdown
 	// run profiles (<name>.md: front-matter config overrides + prompt body).
 	ProfilesDirName = "profiles"
+	// ToolSecretsFile holds one toolbox tool's own token, in the tool's directory.
+	ToolSecretsFile = ".secrets.json"
 )

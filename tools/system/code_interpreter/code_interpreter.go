@@ -683,6 +683,9 @@ func BuildContainerArgv(p prepared) ([]string, error) {
 	// the primary root as cwd, matching the process backend.
 	for _, root := range p.roots {
 		argv = append(argv, "-v", root+":"+root+":ro")
+		for _, rel := range config.SecretsBelow(root) {
+			argv = append(argv, "-v", "/dev/null:"+filepath.Join(root, rel)+":ro")
+		}
 	}
 	workDir := "/work"
 	if len(p.roots) > 0 {

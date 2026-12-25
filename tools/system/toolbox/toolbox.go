@@ -132,6 +132,9 @@ var sandboxAvailableFn = sandbox.Available
 
 func LoadToolboxTools(logger *zap.Logger, deps core.CallerDeps) []core.DynamicNativeTool {
 	cfg := deps.App.Toolbox.WithDefaults(config.InvokrHomeDir())
+	if dir, err := filepath.Abs(cfg.Dir); err == nil {
+		config.ToolboxDirInUse.Store(dir)
+	}
 	var tools []core.DynamicNativeTool
 
 	// Without a namespace sandbox every invocation is refused at call time, so

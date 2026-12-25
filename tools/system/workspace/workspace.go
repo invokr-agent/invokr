@@ -151,10 +151,20 @@ func (p Policy) Resolve(path string) (string, error) {
 	}
 
 	if !p.allows(candidate) {
-		if rebased, ok := p.rebaseOnRoot(path); ok {
-			return rebased, nil
+		rebased, ok := p.rebaseOnRoot(path)
+		if !ok {
+			return "", &OutsideError{Path: path, Root: p.Root, resolved: candidate}
 		}
-		return "", &OutsideError{Path: path, Root: p.Root, resolved: candidate}
+		candidate = rebased
+	}
+	home, _ := filepath.EvalSymlinks(config.InvokrHomeDir())
+	if _, inside := fsutil.RelInside(home, candidate); !inside && !strings.HasPrefix(filepath.Base(candidate), constants.ToolSecretsFile) {
+		return candidate, nil // file_search resolves every file: list the secrets only near one
+	}
+	for _, secret := range config.SecretsBelow("/") {
+		if candidate == "/"+secret {
+			return "", fmt.Errorf("path %q holds invokr's own keys or logins and is not available to tools", path)
+		}
 	}
 	return candidate, nil
 }
