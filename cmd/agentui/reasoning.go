@@ -40,7 +40,7 @@ func reasoningFeedback(session turn.Session, args []string) string {
 	}
 	switch {
 	case state.Kind == "":
-		b.WriteString("; no reasoning scale for this provider (llama.cpp, Ollama, OpenRouter, Anthropic), not sent")
+		b.WriteString("; not sent: invokr does not know how this server takes it; set provider.reasoning_format in config.json")
 	case state.Level == "":
 		b.WriteString(" (" + string(state.Kind) + ": " + strings.Join(state.Kind.Levels(), "|") + ")")
 	case !state.Kind.Accepts(state.Level):

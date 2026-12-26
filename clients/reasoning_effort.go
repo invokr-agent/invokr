@@ -55,6 +55,12 @@ const (
 	ReasoningOllama     ReasoningKind = "ollama"
 	ReasoningOpenRouter ReasoningKind = "openrouter"
 	ReasoningAnthropic  ReasoningKind = "anthropic"
+
+	// The rest are provider.reasoning_format: the request field the level
+	// goes in for a server invokr does not recognise.
+	ReasoningEffortField  ReasoningKind = "reasoning_effort"
+	ReasoningObjectField  ReasoningKind = "reasoning"
+	ReasoningEnableSwitch ReasoningKind = "enable_thinking"
 )
 
 // reasoningScale is one provider's accepted levels and the request field
@@ -64,15 +70,21 @@ type reasoningScale struct {
 	key, wrap string
 }
 
+var allLevels = []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}
+
 var reasoningScales = map[ReasoningKind]reasoningScale{
-	ReasoningLlamaCpp:   {levels: []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}, key: "reasoning_effort"},
+	ReasoningLlamaCpp:   {levels: allLevels, key: "reasoning_effort"},
 	ReasoningOllama:     {levels: []string{"none", "low", "medium", "high", "max"}, key: "reasoning_effort"},
 	ReasoningOpenRouter: {levels: []string{"none", "minimal", "low", "medium", "high", "xhigh"}, key: "reasoning", wrap: "effort"},
 	ReasoningAnthropic:  {levels: []string{"low", "medium", "high", "xhigh", "max"}, key: "output_config", wrap: "effort"},
+
+	ReasoningEffortField:  {levels: allLevels, key: "reasoning_effort"},
+	ReasoningObjectField:  {levels: allLevels, key: "reasoning", wrap: "effort"},
+	ReasoningEnableSwitch: {levels: allLevels, key: "chat_template_kwargs", wrap: "enable_thinking"},
 }
 
 // ReasoningEfforts is the union of every scale, the order levels are listed in.
-var ReasoningEfforts = reasoningScales[ReasoningLlamaCpp].levels
+var ReasoningEfforts = allLevels
 
 func (k ReasoningKind) Levels() []string { return reasoningScales[k].levels }
 
@@ -80,6 +92,9 @@ func (k ReasoningKind) Accepts(level string) bool { return slices.Contains(k.Lev
 
 func (k ReasoningKind) Extra(level string) (key string, value any) {
 	scale := reasoningScales[k]
+	if k == ReasoningEnableSwitch { // on or off: every level but none is on
+		return scale.key, map[string]any{scale.wrap: level != "none"}
+	}
 	if scale.wrap != "" {
 		return scale.key, map[string]any{scale.wrap: level}
 	}

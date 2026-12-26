@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"fmt"
 	"net/http"
 	"sync/atomic"
 	"testing"
@@ -96,6 +97,35 @@ func TestFirstRequestWaitsForTheServerCheck(t *testing.T) {
 		}
 		if got := server.request(1)["reasoning_effort"]; level != "" && got != level {
 			t.Errorf("first request: reasoning_effort = %v, want %s", got, level)
+		}
+	}
+}
+
+// An unrecognised server gets the level in the field provider.reasoning_format
+// names, and none without it.
+func TestUnknownServerGetsTheLevelInTheConfiguredField(t *testing.T) {
+	t.Setenv("INVOKR_HOME", t.TempDir())
+	for _, tc := range []struct{ format, level, field, want string }{
+		{"reasoning_effort", "low", "reasoning_effort", "low"},
+		{"reasoning", "low", "reasoning", "map[effort:low]"},
+		{"enable_thinking", "none", "chat_template_kwargs", "map[enable_thinking:false]"},
+		{"enable_thinking", "high", "chat_template_kwargs", "map[enable_thinking:true]"},
+		{"", "low", "reasoning_effort", "<nil>"},
+	} {
+		noProps := func(w http.ResponseWriter) { w.WriteHeader(http.StatusNotFound) }
+		server := newFakeServer(t, noProps, func(w http.ResponseWriter, r *http.Request, n int) {
+			delta(w, `{"content":"done"}`)
+			finish(w, "stop")
+		})
+		session := newFakeServerSession(t, server, events.NewOrderedDispatcher(zap.NewNop()), config.AgentConfig{ReasoningEffort: tc.level}, tc.format)
+		if _, err := session.Send(t.Context(), "hi"); err != nil {
+			t.Fatal(err)
+		}
+		if got := fmt.Sprint(server.request(1)[tc.field]); got != tc.want {
+			t.Errorf("%q %s: %s = %s, want %s", tc.format, tc.level, tc.field, got, tc.want)
+		}
+		if got := session.ReasoningEffort().Supported; got != (tc.format != "") {
+			t.Errorf("%q: supported = %v", tc.format, got)
 		}
 	}
 }

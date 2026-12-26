@@ -38,6 +38,9 @@ type Client struct {
 	// falls back to a single openai-compatible profile built from BaseURL and
 	// APIKey, which is the local llama.cpp setup.
 	Router RouterSpec
+	// ReasoningFormat is how the level is sent to a server Metadata does not
+	// recognise; empty means not at all.
+	ReasoningFormat ReasoningKind
 
 	driver *routerDriver
 	// buildErr defers a bad provider table to the first call, so a
@@ -162,8 +165,7 @@ func Root(baseURL string) string { return strings.TrimSuffix(strings.TrimRight(b
 // that expose it, the context window. Anthropic is known from the provider
 // type; OpenRouter from its host; llama.cpp from /props build_info (vLLM
 // serves max_model_len there too); Ollama from /api/version when /props is
-// absent. Nothing recognised yields a zero Metadata.
-// ponytail: host/type sniffing; a config override comes when someone hits a proxy.
+// absent. Nothing recognised leaves the scale at ReasoningFormat.
 func (c *Client) Metadata(ctx context.Context, model string) (ProviderMetadata, error) {
 	typ, base := c.activeProvider()
 	if typ == "anthropic" {
@@ -188,6 +190,8 @@ func (c *Client) Metadata(ctx context.Context, model string) (ProviderMetadata, 
 		out.Reasoning = ReasoningOpenRouter
 	case !found && c.isOllama(ctx, root):
 		out.Reasoning = ReasoningOllama
+	default:
+		out.Reasoning = c.ReasoningFormat
 	}
 	return out, nil
 }

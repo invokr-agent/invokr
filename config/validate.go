@@ -48,7 +48,7 @@ func (c AppConfig) Validate(logger *zap.Logger) error {
 			return fmt.Errorf("config: %s must not be negative", check.name)
 		}
 	}
-	if err := errors.Join(validateUpdateChannel(c.UpdateChannel), validateTurnBudget(c.Agent), validateMCP(c.MCP.Servers), validateToolResultStrategies(c.Agent), validateWorkspaceReads(c.Workspace.Reads)); err != nil {
+	if err := errors.Join(validateUpdateChannel(c.UpdateChannel), validateReasoningFormat(c.Provider.ReasoningFormat), validateTurnBudget(c.Agent), validateMCP(c.MCP.Servers), validateToolResultStrategies(c.Agent), validateWorkspaceReads(c.Workspace.Reads)); err != nil {
 		return err
 	}
 	logger = cmp.Or(logger, zap.NewNop())
@@ -65,6 +65,14 @@ func validateUpdateChannel(channel string) error {
 		return fmt.Errorf("config: update_channel must be stable or edge, got %q", channel)
 	}
 	return nil
+}
+
+func validateReasoningFormat(format string) error {
+	switch format {
+	case "", "reasoning_effort", "reasoning", "enable_thinking":
+		return nil
+	}
+	return fmt.Errorf("config: provider.reasoning_format %q must be reasoning_effort, reasoning or enable_thinking", format)
 }
 
 func validateWorkspaceReads(reads string) error {

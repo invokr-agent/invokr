@@ -203,3 +203,12 @@ func TestValidateQuietOnFreshHome(t *testing.T) {
 		t.Fatalf("warned on a fresh home: %v", logs.All())
 	}
 }
+
+func TestValidateReasoningFormat(t *testing.T) {
+	for format, ok := range map[string]bool{"": true, "reasoning_effort": true, "reasoning": true, "enable_thinking": true, "effort": false} {
+		cfg := AppConfig{Provider: ProviderConfig{ReasoningFormat: format}}.WithDefaults()
+		if err := cfg.Validate(nil); (err == nil) != ok {
+			t.Errorf("%q: %v", format, err)
+		}
+	}
+}

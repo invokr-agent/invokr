@@ -73,6 +73,18 @@ after `/clear`, a restart or a resume. A model without a saved level uses
 of a session. After tool results invokr limits thinking on llama.cpp to 1024 or
 2048 tokens, but only while no level is chosen.
 
+invokr recognises llama.cpp, Ollama, OpenRouter and Anthropic and sends the level
+the way each expects. For any other server (vLLM, LM Studio, a proxy) name the
+request field once, in `provider.reasoning_format` or `INVOKR_REASONING_FORMAT`:
+
+| Value | Sent as |
+| --- | --- |
+| `reasoning_effort` | `"reasoning_effort": "low"` |
+| `reasoning` | `"reasoning": {"effort": "low"}` |
+| `enable_thinking` | `"chat_template_kwargs": {"enable_thinking": true}`, `false` for `none` |
+
+Without it such a server gets no level, and `/reasoning` says so.
+
 ## Extending the panel
 
 Add one entry to `config.ModelOptionRegistry`: key, label, type, environment

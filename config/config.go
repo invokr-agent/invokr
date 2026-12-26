@@ -129,6 +129,10 @@ type ProviderConfig struct {
 	HTTPTimeout         time.Duration `json:"http_timeout,omitempty" env:"INVOKR_PROVIDER_HTTP_TIMEOUT"`
 	StallTimeout        time.Duration `json:"stall_timeout,omitempty" env:"INVOKR_PROVIDER_STALL_TIMEOUT"`
 	MaxRetries          int           `json:"max_retries,omitempty" env:"INVOKR_PROVIDER_MAX_RETRIES"`
+	// ReasoningFormat names the request field that carries the reasoning level
+	// for a server invokr does not recognise: reasoning_effort, reasoning
+	// ({"effort": level}) or enable_thinking (on or off). Empty sends none.
+	ReasoningFormat string `json:"reasoning_format,omitempty" env:"INVOKR_REASONING_FORMAT"`
 	// Pricing is opt-in: Invokr ships no bundled price table (they rot, and
 	// the primary target is local models that cost nothing). Cost accounting
 	// is inert until the user supplies rates here.

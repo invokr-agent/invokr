@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 
@@ -77,14 +78,16 @@ func finish(w http.ResponseWriter, reason string) {
 	_, _ = fmt.Fprintf(w, "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":%q}]}\n\ndata: [DONE]\n\n", reason)
 }
 
-func newFakeServerSession(t *testing.T, server *fakeServer, bus events.Bus, agent config.AgentConfig) *Session {
+func newFakeServerSession(t *testing.T, server *fakeServer, bus events.Bus, agent config.AgentConfig, reasoningFormat ...string) *Session {
 	t.Helper()
+	provider := clients.NewClient(server.URL)
+	provider.ReasoningFormat = clients.ReasoningKind(strings.Join(reasoningFormat, ""))
 	app := config.AppConfig{
 		Agent: agent, Provider: config.ProviderConfig{Model: "local-llama"},
 		Memory: config.MemoryConfig{Dir: t.TempDir()}, Workspace: config.WorkspaceConfig{Root: t.TempDir()}, Toolbox: config.ToolboxConfig{Dir: t.TempDir()},
 	}
 	session, err := NewSession(SessionDeps{
-		Logger: zap.NewNop(), Provider: clients.NewClient(server.URL), Events: bus, Memory: memory.NewNoopManager(),
+		Logger: zap.NewNop(), Provider: provider, Events: bus, Memory: memory.NewNoopManager(),
 		Skills: skills.NewManagerFromConfig(app, zap.NewNop()), Tools: tools.NewCaller(core.CallerDeps{App: app}, zap.NewNop()),
 		Syntax: syntax.NewTaggedJSONSyntax(), BackgroundContext: context.Background(),
 	}, app)

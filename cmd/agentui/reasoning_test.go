@@ -28,7 +28,7 @@ func TestReasoningCommandAndLabel(t *testing.T) {
 		"supported":   {clients.ReasoningState{Kind: clients.ReasoningLlamaCpp, Supported: true}, "reasoning effort: high (applies from next turn)", "high"},
 		"unsupported": {clients.ReasoningState{Kind: clients.ReasoningLlamaCpp}, reasoningUnsupported, "high ⚠"},
 		"off scale":   {clients.ReasoningState{Kind: clients.ReasoningOllama}, "not in the ollama scale", "xhigh ⚠"},
-		"unknown":     {clients.ReasoningState{}, "no reasoning scale for this provider", ""},
+		"unknown":     {clients.ReasoningState{}, "set provider.reasoning_format", ""},
 	} {
 		s := &reasoningFake{state: tc.state}
 		level := strings.TrimSuffix(tc.wantLabel, " ⚠")
@@ -43,7 +43,7 @@ func TestReasoningCommandAndLabel(t *testing.T) {
 			t.Fatalf("%s: label = %q, want %q", name, got, tc.wantLabel)
 		}
 	}
-	if msg := reasoningFeedback(&reasoningFake{}, nil); msg != "reasoning effort: default; no reasoning scale for this provider (llama.cpp, Ollama, OpenRouter, Anthropic), not sent" {
+	if msg := reasoningFeedback(&reasoningFake{}, nil); msg != "reasoning effort: default; not sent: invokr does not know how this server takes it; set provider.reasoning_format in config.json" {
 		t.Fatalf("bare /reasoning = %q", msg)
 	}
 	if msg := reasoningFeedback(&reasoningFake{state: clients.ReasoningState{Kind: clients.ReasoningOllama}}, nil); msg != "reasoning effort: default (ollama: none|low|medium|high|max)" {

@@ -202,6 +202,7 @@ func newProvider(app config.AppConfig, opts Options, l *zap.Logger) (*clients.Cl
 	} else {
 		provider = clients.NewClientWithSettings(app.Provider.BaseURL, app.Provider.ServerAPIKey(), app.Provider.HTTPTimeout, app.Provider.MaxRetries)
 	}
+	provider.ReasoningFormat = clients.ReasoningKind(app.Provider.ReasoningFormat)
 	provider.SetStallTimeout(app.Provider.StallTimeout)
 	source := explicitModelSource(opts)
 	if app.Provider.Router.Enabled() {
