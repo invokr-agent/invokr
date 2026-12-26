@@ -36,6 +36,7 @@ func modeShellApproval(cfg config.ShellConfig, p preparedShellCommand) core.Appr
 	}
 	req.Network, req.Publishes, req.NetworkPreapproved = p.networkAllowed(), p.publishes, p.networkPreapproved
 	req.RequiresScopedApproval = p.sandboxExec
+	req.PipedFrom = pipedFrom(p.line)
 	if !req.Confined {
 		req.Details += "\nUNSANDBOXED: this command runs on the host."
 	}
@@ -43,6 +44,45 @@ func modeShellApproval(cfg config.ShellConfig, p preparedShellCommand) core.Appr
 		return core.Ask(*req)
 	}
 	return core.Automatic(*req)
+}
+
+// pureReaders only read their input: they have no option that writes a file or
+// runs a program.
+var pureReaders = []string{"tail", "head", "grep", "wc"}
+
+// pipedFrom returns the command of a line that is exactly `command | reader`.
+// Anything more, a redirect or an expansion in the reader included, returns "".
+func pipedFrom(line string) string {
+	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(line), "")
+	if err != nil || len(file.Stmts) != 1 || !plainStmt(file.Stmts[0]) {
+		return ""
+	}
+	pipe, ok := file.Stmts[0].Cmd.(*syntax.BinaryCmd)
+	if !ok || pipe.Op != syntax.Pipe || !plainStmt(pipe.X) || !plainStmt(pipe.Y) {
+		return ""
+	}
+	if _, single := pipe.X.Cmd.(*syntax.CallExpr); !single || !pureReader(pipe.Y.Cmd) {
+		return ""
+	}
+	return line[pipe.X.Pos().Offset():pipe.X.End().Offset()]
+}
+
+func pureReader(cmd syntax.Command) bool {
+	call, ok := cmd.(*syntax.CallExpr)
+	if !ok || len(call.Assigns) > 0 {
+		return false
+	}
+	for _, word := range call.Args {
+		if _, literal := literalWord(word); !oneWord(word, literal) {
+			return false
+		}
+	}
+	words := callWords(call)
+	return slices.Contains(pureReaders, words[0]) && classifyShellCommand(words[0], words[1:]) == shellTierReadonly
+}
+
+func plainStmt(stmt *syntax.Stmt) bool {
+	return !stmt.Negated && !stmt.Background && !stmt.Coprocess && len(stmt.Redirs) == 0
 }
 
 // Publishing is a command-shape check, not a guarantee about opaque network code.

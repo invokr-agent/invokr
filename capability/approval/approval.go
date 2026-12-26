@@ -50,6 +50,10 @@ type Request struct {
 	// instead of one derived from Subject. Empty on an Outside request means
 	// it can only be approved once.
 	GrantPattern string
+	// PipedFrom is the command in Subject when the rest of it only reads that
+	// command's output (`| tail -30`). A standing rule for the command holds for
+	// Subject too.
+	PipedFrom string
 	// Causes are the parts of Subject that made the policy ask, the weightiest
 	// first. The prompt shows them also where Subject itself is cut.
 	Causes []string

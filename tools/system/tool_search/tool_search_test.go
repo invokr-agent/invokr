@@ -30,7 +30,7 @@ func defaultProtected(name string) bool { return slices.Contains(constants.Manag
 
 func TestSwitchingAToolNamesIt(t *testing.T) {
 	args, err := namedTools(t.Context(), Args{Action: "enable", Name: "lsp"})
-	if err != nil || approveEnable(t.Context(), args).Request.Summary != "Enable tools: lsp" {
+	if err != nil || approveEnable(func(string) bool { return false })(t.Context(), args).Request.Summary != "Enable tools: lsp" {
 		t.Fatalf("args = %+v, err = %v", args, err)
 	}
 	if _, err := namedTools(t.Context(), Args{Action: "enable", Names: []string{" "}}); err == nil {

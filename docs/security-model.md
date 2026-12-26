@@ -75,6 +75,10 @@ Tools also declare an approval *policy* — `auto`, `ask`, or `deny`
 (`constants/approval.go`) — which is what decides whether a request is raised
 before the tier is ever consulted.
 
+Switching an optional tool on asks nothing when the tool's own calls ask or only read.
+In Manual it asks for a tool that would then write, run code or use the network
+unasked: `web_search`, `memory`, `lsp_*`, and tools whose manifest or MCP server says `auto`.
+
 In Auto mode, `ask` still auto-approves a sandbox-confined call. A toolbox
 manifest that must not run unattended uses `ask_once` (prompt until a standing
 grant covers the call; blocked in Plan) or `always_ask` (prompt every call; grants ignored).
@@ -154,6 +158,9 @@ to `--allow-all`, which is strictly worse.
 - `create_tool`, `delegate_task` and `code_interpreter` can never be *granted* — they author or
   delegate new capability rather than performing one bounded action. They can
   still be denied: auto-denying is always safe.
+- A grant for a command also covers it piped into one `tail`, `head`, `grep` or `wc`
+  (`go test ./... | tail -30`). A redirect (`2>&1` too), a second pipe or an
+  expansion in the reader asks again. A denial reaches the piped form the same way.
 - Creation and every use emit an audit event. A rule that decides silently is
   not auditable.
 
@@ -233,7 +240,7 @@ Defaults:
 - **Tier classification** is declarative, one `commandRules` row per
   executable (`tools/system/shell/rules.go`), and can only narrow the
   fail-closed default: no rule means write tier, and within a rule anything
-  unnamed stays write. `git status|diff|show|log|rev-parse|branch --list|stash list`
+  unnamed stays write. `git status|diff|show|log|rev-parse|ls-files|branch --list|stash list`
   are read-only; `git fetch|pull|clone` are network; `go version|list|vet|env`
   (without `-w`, `-u`, `-fix`, `-toolexec` or `-vettool`) and `gofmt` without `-w` are
   read-only. A `GOFLAGS=` prefix with more than build-mode flags, or a variable that

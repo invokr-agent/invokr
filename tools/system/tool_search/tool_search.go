@@ -24,7 +24,7 @@ type Args struct {
 	Definition json.RawMessage `json:"definition,omitempty" schema:"object" desc:"Persistent toolbox definition for create."`
 }
 
-func RegisterManager(c core.NativeRegistrar, approver approval.Approver, execute func(context.Context, Args) (string, error), definition map[string]any) {
+func RegisterManager(c core.NativeRegistrar, approver approval.Approver, execute func(context.Context, Args) (string, error), unasked func(name string) bool, definition map[string]any) {
 	schema := core.SchemaFor[Args]()
 	schema["properties"].(map[string]any)["arguments"] = map[string]any{"type": "object", "description": "Arguments for the enabled run target."}
 	schema["properties"].(map[string]any)["definition"] = definition
@@ -32,7 +32,7 @@ func RegisterManager(c core.NativeRegistrar, approver approval.Approver, execute
 	core.Register(c, core.Tool[Args]{
 		Spec:     core.ToolSpec{Name: "tools", Description: "List or search permitted tools. Enable an optional tool when it fits the task better than a shell workaround, then run it with {\"action\":\"run\",\"name\":...,\"arguments\":{...}}; disable unused tools, or create a persistent toolbox tool.", Parameters: schema, Metadata: core.ReadWorkspaceMetadata("system", core.ToolCapabilities{})},
 		Prepare:  namedTools,
-		Approve:  approveEnable,
+		Approve:  approveEnable(unasked),
 		Approver: approver,
 		Execute:  execute,
 	})
@@ -50,16 +50,24 @@ func namedTools(_ context.Context, args Args) (Args, error) {
 	return args, nil
 }
 
-// approveEnable asks in Manual before the model widens its own toolset; Auto
-// approves it as confined work. Create enables through create_tool, which
-// carries its own approval.
-func approveEnable(_ context.Context, args Args) core.ApprovalDecision {
-	if args.Action != "enable" {
-		return core.Auto()
+// approveEnable lets the model switch a tool on unasked, since that tool's own
+// calls ask. A tool that runs unasked once it is on (unasked reports them) is
+// asked about here in Manual; Auto approves it as confined work. Create enables
+// through create_tool, which carries its own approval.
+func approveEnable(unasked func(string) bool) func(context.Context, Args) core.ApprovalDecision {
+	return func(_ context.Context, args Args) core.ApprovalDecision {
+		if args.Action != "enable" {
+			return core.Auto()
+		}
+		subject := "enable " + strings.Join(args.Names, " ")
+		req := approval.Request{Tool: "tools", Tier: "tool_enable", Confined: true, Subject: subject, GrantPattern: subject, Summary: "Enable tools: " + strings.Join(args.Names, ", ")}
+		open := slices.DeleteFunc(slices.Clone(args.Names), func(name string) bool { return !unasked(name) })
+		if len(open) == 0 {
+			return core.Automatic(req)
+		}
+		req.Summary += ". Once on, this runs without asking: " + strings.Join(open, ", ")
+		return core.Ask(req)
 	}
-	names := strings.Join(args.Names, ", ")
-	subject := "enable " + strings.Join(args.Names, " ")
-	return core.Ask(approval.Request{Tool: "tools", Tier: "tool_enable", Confined: true, Subject: subject, GrantPattern: subject, Summary: "Enable tools: " + names})
 }
 
 type Listing struct {

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/invokr-agent/invokr/capability/sessionstore"
 	"github.com/invokr-agent/invokr/config"
@@ -20,7 +21,7 @@ import (
 func managementCaller(t *testing.T, dir string) *Caller {
 	t.Helper()
 	c := &Caller{native: map[string]nativeEntry{}, logger: zap.NewNop(), app: core.CallerDeps{App: config.AppConfig{Memory: config.MemoryConfig{Dir: dir}}}}
-	tool_search.RegisterManager(c, nil, c.manageTools, nil)
+	tool_search.RegisterManager(c, nil, c.manageTools, c.runsUnasked, nil)
 	for _, name := range []string{"read", "edit", "apply_patch", "optional"} {
 		c.RegisterNative(core.ToolSpec{Name: name, Description: name + " description", Parameters: map[string]any{"type": "object"}}, func(context.Context, *core.ToolCall) (string, error) { return "executed", nil })
 	}
@@ -297,19 +298,71 @@ func approved(ctx context.Context) context.Context {
 	return ctx
 }
 
-// TestManagerEnableAsksInManual: the model cannot widen its own toolset in a
-// Manual session without the user's yes; Auto lets it through.
-func TestManagerEnableAsksInManual(t *testing.T) {
-	for mode, wantErr := range map[approval.Mode]bool{approval.Manual: true, approval.Auto: false} {
+// Switching a tool on grants nothing by itself: a tool that asks still asks for
+// its own calls, and one that would not is asked about before it is on.
+func TestManagerEnableAsksOnlyForToolsThatRunUnasked(t *testing.T) {
+	for name, tc := range map[string]struct {
+		metadata             core.ToolMetadata
+		enableAsks, callAsks bool
+	}{
+		"writer":                    {core.WriteWorkspaceAskMetadata("x", core.ToolCapabilities{WritesWorkspace: true}), false, true},
+		"reader":                    {core.ReadWorkspaceMetadata("x", core.ToolCapabilities{ReadsWorkspace: true}), false, false},
+		"quiet_writer":              {core.ReadWorkspaceMetadata("x", core.ToolCapabilities{WritesWorkspace: true}), true, false},
+		"quiet_network":             {core.ReadWorkspaceMetadata("x", core.ToolCapabilities{Network: true}), true, false},
+		"lsp_x":                     {core.ReadWorkspaceMetadata("lsp", core.ToolCapabilities{ReadsWorkspace: true}), true, false},
+		"plugin":                    {core.ToolMetadata{Source: "toolbox"}, true, false},
+		constants.WebSearchToolName: {core.NetworkAskMetadata("network", "web", core.ToolCapabilities{Network: true}), true, false},
+	} {
 		c := managementCaller(t, t.TempDir())
+		core.Register(c, core.Tool[map[string]any]{Spec: core.ToolSpec{Name: name, Metadata: tc.metadata},
+			Approve: func(context.Context, map[string]any) core.ApprovalDecision {
+				if tc.callAsks {
+					return core.Ask(approval.Request{Tool: name})
+				}
+				return core.Auto()
+			},
+			Execute: func(context.Context, map[string]any) (string, error) { return "ran", nil }})
 		if err := c.StartToolSession("one"); err != nil {
 			t.Fatal(err)
 		}
-		ctx, done := approval.NewPolicy(mode, false).Begin(core.WithSessionID(context.Background(), "one"), approval.Request{})
-		_, err := c.HandleCall(ctx, &core.ToolCall{Name: "tools", Arguments: json.RawMessage(`{"action":"enable","names":["optional"]}`)})
-		done()
-		if (err != nil) != wantErr {
-			t.Fatalf("%s: enable err = %v, want error %v", mode, err, wantErr)
+		// No approver: a question is an error.
+		manual := func(call *core.ToolCall) error {
+			ctx, done := approval.NewPolicy(approval.Manual, false).Begin(core.WithSessionID(context.Background(), "one"), approval.Request{})
+			defer done()
+			_, err := c.HandleCall(ctx, call)
+			return err
 		}
+		err := manual(&core.ToolCall{Name: "tools", Arguments: json.RawMessage(`{"action":"enable","names":["` + name + `"]}`)})
+		if (err != nil) != tc.enableAsks {
+			t.Errorf("%s: enable err = %v, want a question: %v", name, err, tc.enableAsks)
+		}
+		if tc.enableAsks {
+			continue
+		}
+		if err := manual(&core.ToolCall{Name: name, Managed: true, Arguments: json.RawMessage(`{}`)}); (err != nil) != tc.callAsks {
+			t.Errorf("%s: call err = %v, want a question: %v", name, err, tc.callAsks)
+		}
+	}
+}
+
+func TestManagerEnableAnswersInOneLine(t *testing.T) {
+	out, err := managerCall(t, managementCaller(t, t.TempDir()), "one", `{"action":"enable","names":["optional"]}`)
+	if err != nil || strings.Contains(strings.TrimSpace(out), "\n") || strings.Contains(out, "description") || !strings.Contains(out, `"parameters"`) {
+		t.Fatalf("out = %q, err = %v", out, err)
+	}
+}
+
+// A standing denial still stops a switch that is not asked about.
+func TestStandingDenialStopsEnable(t *testing.T) {
+	store := approval.NewStore("")
+	if _, err := store.Add(approval.Grant{Tool: "tools", ArgPattern: "enable optional", Deny: true, Scope: approval.ScopeGlobal, ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	policy := approval.NewPolicy(approval.Manual, false)
+	policy.SetStore(store, nil)
+	ctx, done := policy.Begin(core.WithSessionID(context.Background(), "one"), approval.Request{})
+	defer done()
+	if _, err := managementCaller(t, t.TempDir()).HandleCall(ctx, &core.ToolCall{Name: "tools", Arguments: json.RawMessage(`{"action":"enable","names":["optional"]}`)}); err == nil {
+		t.Fatal("a denied tool was switched on")
 	}
 }

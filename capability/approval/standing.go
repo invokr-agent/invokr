@@ -345,7 +345,7 @@ func matchesRequest(g Grant, req Request) bool {
 		}
 		return matchPathList(g.ArgPattern, req.Subject, g.Deny)
 	}
-	return globMatch(g.ArgPattern, req.Subject)
+	return globMatch(g.ArgPattern, req.Subject) || req.PipedFrom != "" && globMatch(g.ArgPattern, req.PipedFrom)
 }
 
 // matchPathList treats subject as a space-separated path list and matches the

@@ -122,7 +122,29 @@ func (c *Caller) changeEnabled(ctx context.Context, id string, args tool_search.
 		return "", err
 	}
 	c.managed[id] = state
-	return core.MarshalResult("tools", c.toolListings(ctx, id, "", args.Names))
+	if args.Action == "disable" {
+		return core.MarshalResult("tools", map[string]any{"disabled": args.Names})
+	}
+	enabled := map[string]any{}
+	for _, name := range args.Names {
+		enabled[name] = map[string]any{"parameters": c.native[name].spec.Parameters}
+	}
+	return core.MarshalResult("tools", map[string]any{"enabled": enabled, "run": tool_search.RunShape})
+}
+
+// runsUnasked reports a tool whose calls can write, run code or use the network
+// without a question of their own, by its declared policy.
+func (c *Caller) runsUnasked(name string) bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	entry, ok := c.native[name]
+	if !ok {
+		return false // enabling it fails
+	}
+	policy := entry.spec.Metadata.Policy.Approval
+	asks := policy != "" && policy != constants.ApprovalPolicyAuto && name != constants.WebSearchToolName // which asks only about sensitive queries
+	op := operation(entry.spec, &core.ToolCall{})
+	return !asks && (!op.ReadOnly || op.Network)
 }
 
 // ResolveToolCall resolves before target policy, quotas and execution bookkeeping.
