@@ -159,7 +159,8 @@ to `--allow-all`, which is strictly worse.
   delegate new capability rather than performing one bounded action. They can
   still be denied: auto-denying is always safe.
 - A grant for a command also covers it piped into one `tail`, `head`, `grep` or `wc`
-  (`go test ./... | tail -30`). A redirect (`2>&1` too), a second pipe or an
+  (`go test ./... | tail -30`). `2>&1` right before that pipe is fine
+  too. Any other redirect, a second pipe or an
   expansion in the reader asks again. A denial reaches the piped form the same way.
 - Creation and every use emit an audit event. A rule that decides silently is
   not auditable.

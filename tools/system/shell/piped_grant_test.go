@@ -40,6 +40,7 @@ func TestGrantCoversTheCommandPipedIntoAReader(t *testing.T) {
 		"go test ./... | head -n 5",
 		`go test ./... | grep -E "FAIL|ok"`,
 		"go test -v ./... | wc -l",
+		"go test ./... 2>&1 | tail -30",
 	} {
 		if !ruled(false, line) || !ruled(true, line) {
 			t.Errorf("%q: the rule for go test must hold", line)
@@ -47,7 +48,21 @@ func TestGrantCoversTheCommandPipedIntoAReader(t *testing.T) {
 	}
 	for _, line := range []string{
 		"go test ./... > out.txt",
-		"go test ./... 2>&1 | tail -30",
+		"go test ./... 2>&1",
+		"go test ./... 2>file | tail",
+		"go test ./... >&file | tail",
+		"go test ./... 2>&1 > file | tail",
+		"go test ./... > file 2>&1 | tail",
+		"go test ./... 2>&1 2>file | tail",
+		"go test ./... 2>&3 | tail",
+		"go test ./... 1>&2 | tail",
+		"2>&1 go test ./... | tail",
+		"go test 2>&1 ./... | tail",
+		"go test ./... 2>&1 | tail 2>&1",
+		"go test ./... 2>&1 | tail > file",
+		"go test ./... 2>&1 | sh",
+		"go test $(rm x) 2>&1 | tail",
+		"go test ./... 2>&1 | tail; rm x",
 		"go test ./... |& tail -30",
 		"go test ./... | tail -30 > out.txt",
 		"go test ./... | tee out.txt",

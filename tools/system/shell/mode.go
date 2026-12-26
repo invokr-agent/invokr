@@ -50,21 +50,29 @@ func modeShellApproval(cfg config.ShellConfig, p preparedShellCommand) core.Appr
 // runs a program.
 var pureReaders = []string{"tail", "head", "grep", "wc"}
 
-// pipedFrom returns the command of a line that is exactly `command | reader`.
-// Anything more, a redirect or an expansion in the reader included, returns "".
+// pipedFrom returns the command of a line that is exactly `command | reader` or
+// `command 2>&1 | reader`. Anything more, any other redirect or an expansion in
+// the reader included, returns "".
 func pipedFrom(line string) string {
 	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(line), "")
 	if err != nil || len(file.Stmts) != 1 || !plainStmt(file.Stmts[0]) {
 		return ""
 	}
 	pipe, ok := file.Stmts[0].Cmd.(*syntax.BinaryCmd)
-	if !ok || pipe.Op != syntax.Pipe || !plainStmt(pipe.X) || !plainStmt(pipe.Y) {
+	if !ok || pipe.Op != syntax.Pipe || !plainStmt(pipe.Y) {
+		return ""
+	}
+	from := *pipe.X
+	if from.Cmd != nil && strings.TrimSpace(line[from.Cmd.End().Offset():from.End().Offset()]) == "2>&1" {
+		from.Redirs = nil // stderr joins the pipe: nothing else is written
+	}
+	if !plainStmt(&from) {
 		return ""
 	}
 	if _, single := pipe.X.Cmd.(*syntax.CallExpr); !single || !pureReader(pipe.Y.Cmd) {
 		return ""
 	}
-	return line[pipe.X.Pos().Offset():pipe.X.End().Offset()]
+	return line[from.Cmd.Pos().Offset():from.Cmd.End().Offset()]
 }
 
 func pureReader(cmd syntax.Command) bool {
