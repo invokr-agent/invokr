@@ -41,6 +41,19 @@ func voidCmd(set func(*model, []string)) commandHandler {
 	return func(m *model, _ string, args []string) tea.Cmd { set(m, args); return nil }
 }
 
+// autoSettingCmd leads a command that moved to Settings, Auto mode there. A value
+// typed with it still counts.
+func autoSettingCmd(set func(*model, []string)) commandHandler {
+	return func(m *model, _ string, args []string) tea.Cmd {
+		if len(args) > 0 {
+			set(m, args)
+		}
+		cmd := m.openSettings()
+		m.settings.tab = autoTab
+		return cmd
+	}
+}
+
 func textCmd(text func(*model, []string) string) commandHandler {
 	return func(m *model, _ string, args []string) tea.Cmd { m.commandMessage(text(m, args)); return nil }
 }
@@ -79,8 +92,6 @@ func init() {
 		{name: "clear", usage: "/clear", summary: "start a new session (keep saved history and memory)", handler: runClearCommand},
 		{name: "compact", usage: "/compact", summary: "compact context now (mid-turn: before the next model call)", handler: runCompactCommand, plain: compactPlain},
 		{name: "agents", usage: "/agents", summary: "list custom agents", handler: runBackendCommand, plain: runPlainBackend, needsBackend: true},
-		{name: "publishing", usage: "/publishing [ask|allow]", summary: "publishing permission for this Auto session", handler: voidCmd((*model).setPublishing)},
-		{name: "network", usage: "/network [ask|allow]", summary: "network access without asking for this Auto session", handler: voidCmd((*model).setAutoNetwork)},
 		{name: "reads", usage: "/reads [workspace|ask]", summary: "reads outside the workspace: refuse, or ask each time (this session)", handler: voidCmd((*model).setReads)},
 		{name: "usage", usage: "/usage", summary: "show token usage", handler: runContextCommand, plain: sessionText(plainContextText)},
 		{name: "grants", usage: grantUsageLine, summary: "manage standing approval grants and denials", handler: textCmd((*model).grantsCommand)},
@@ -106,6 +117,8 @@ func init() {
 	}
 	olderCommands = []commandSpec{
 		{name: "approvals", handler: voidCmd((*model).setApprovalMode)},
+		{name: "publishing", handler: autoSettingCmd((*model).setPublishing)},
+		{name: "network", handler: autoSettingCmd((*model).setAutoNetwork)},
 	}
 	findCommand("help").plain = sessionText(func(turn.Session, []string) string { return plainCommandHelp() })
 }

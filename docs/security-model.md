@@ -81,7 +81,7 @@ grant covers the call; blocked in Plan) or `always_ask` (prompt every call; gran
 While Auto asks before network, it runs a toolbox call without asking only when it is sandboxed, declares neither
 network nor workspace writes, has the policy `auto` or none, is no Go tool or daemon,
 and has no secret (`credentials`, `.secrets.json`, `toolbox.env`, `isolate_env: false`).
-Such a run stays offline even after `/network allow`. With `reads_workspace` it can
+Such a run stays offline even with network allowed for Auto (Ctrl+O). With `reads_workspace` it can
 read every file in the project, `.env` included, like `code_interpreter`. Every other toolbox call asks until a standing grant covers it.
 
 ### In the TUI
@@ -92,9 +92,8 @@ Shift+Tab cycles Manual, Auto, and Plan; `/mode` selects one directly.
 Auto approves workspace edits, local commits and
 execution whose owner proves confinement. Protected edits, unconfined
 execution, network use and recognized publishing still ask, and confined work
-that did not ask for network runs without it. `/publishing allow` and
-`/network allow`, or the Auto mode tab of the settings panel (Ctrl+O), allow
-publishing or network for this session; `shell.auto_network`,
+that did not ask for network runs without it. The Auto mode tab
+of the settings panel (Ctrl+O) allows publishing or network for this session; `shell.auto_network`,
 `code_interpreter.auto_network` and `shell.allow_network_commands` allow
 network from config. Plan denies source writes and publishing;
 verification uses read-only sources and separate scratch/cache, and network asks.
@@ -364,7 +363,7 @@ Enabling `container_network` adds the `execute_network_command` tier and always
 prompts.
 
 In Auto mode Python runs without a prompt and, by default, without network.
-Auto network (`/network allow`, Ctrl+O, or `code_interpreter.auto_network`)
+Auto network (Ctrl+O, or `code_interpreter.auto_network`)
 gives those unprompted runs the host network, which reaches loopback services
 (model servers, local daemons) and lets an injected prompt send workspace data
 out. The same holds for shell lines (`shell.auto_network`).

@@ -295,7 +295,7 @@ func (p *executableTool) invokeDaemonTool(ctx context.Context, command string, e
 	env = core.WithEnvValue(env, "INVOKR_SESSION_ID", sessionID)
 	modeID := sessionID + "|" + string(approval.ModeFromContext(ctx))
 	if !p.Metadata.Capabilities.Network {
-		modeID += "|offline" // /network can change it while a daemon lives
+		modeID += "|offline" // Settings can change it while a daemon lives
 	}
 	stateDir, err := p.daemonStateDir(env, modeID)
 	if err != nil {

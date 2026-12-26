@@ -72,7 +72,7 @@ In the TUI, batched approvals collect in one panel. Keys:
 `↑/↓` move between requests. A key decides only 0.3 s after a change of the panel or another key, and 1 s after typed text. Shift+Tab cycles Manual → Auto → Plan; `/mode manual|auto|plan`
 selects one directly. Auto approves workspace edits
 and confined execution. Plan permits inspection and verification with read-only
-sources. `/publishing ask|allow` controls recognized publishing in Auto.
+sources. Ctrl+O → Auto mode sets whether publishing and network ask in Auto.
 `/reads workspace|ask` sets whether `read` and `file_search` may reach paths
 outside the workspace for this session; with `ask` every such read prompts in
 every mode, and `a` grants the containing directory for 24 hours in this project. Persist it with

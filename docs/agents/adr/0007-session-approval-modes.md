@@ -26,8 +26,8 @@ mode. Pending approvals remain visible until the user decides. Before executing
 an approved request, recheck current policy: switching to Plan can still forbid a
 source write, while an unrelated publishing toggle does not discard approval.
 
-`--allow-publishing` or `/publishing allow` authorizes recognized publishing in
-Auto for the session; `/publishing ask` restores per-call approval. The existing
+`--allow-publishing` or Settings (Ctrl+O), Auto mode authorizes recognized publishing
+in Auto for the session; the same field restores per-call approval. The existing
 shell AST recognizes common Git, GitHub CLI, registry publishing commands and
 literal shell/wrapper forms. Arbitrary network code can publish undetected:
 this is a command-shape guard, not a network exfiltration guarantee. Approval
