@@ -251,7 +251,10 @@ type AgentConfig struct {
 	NPredict            int  `json:"n_predict,omitempty" env:"INVOKR_N_PREDICT"`
 	// ReasoningEffort is llama.cpp's reasoning_effort level (none|minimal|low|medium|high|xhigh|max); empty omits it.
 	ReasoningEffort string `json:"reasoning_effort,omitempty" env:"INVOKR_REASONING_EFFORT"`
-	MaxTurns        int    `json:"max_turns,omitempty" env:"INVOKR_AGENT_MAX_TURNS"`
+	// ReasoningEfforts holds the level the user chose per model; it wins over
+	// ReasoningEffort, and the environment variable wins over both.
+	ReasoningEfforts map[string]string `json:"reasoning_efforts,omitempty"`
+	MaxTurns         int               `json:"max_turns,omitempty" env:"INVOKR_AGENT_MAX_TURNS"`
 	// ReadTurnWeight is what a turn whose every tool call was read-only costs
 	// against MaxTurns (0..1); a turn every call of which was denied costs
 	// nothing, and every other turn costs one. 1 restores the static count. 0
@@ -683,6 +686,9 @@ func (c AppConfig) withEnv() AppConfig {
 	// to an override that never happened.
 	if Env("INVOKR_SYSTEM_PROMPT") != "" {
 		c.Agent.PromptSource = "env"
+	}
+	if Env("INVOKR_REASONING_EFFORT") != "" {
+		c.Agent.ReasoningEfforts = nil
 	}
 	c.Agent.ParallelToolCalls = !c.Agent.ParallelToolCallsDisabled
 	c.Toolbox = c.Toolbox.withEnv()

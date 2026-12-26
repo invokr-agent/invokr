@@ -12,6 +12,7 @@ import (
 	"github.com/invokr-agent/invokr/tools/system/todo"
 	"github.com/invokr-agent/invokr/tools/system/tool_search"
 	"github.com/invokr-agent/invokr/tools/system/workspace"
+	"maps"
 	"slices"
 	"strings"
 
@@ -53,8 +54,10 @@ func NewSession(agentDeps SessionDeps, settings config.AppConfig) (*Session, err
 	if err != nil {
 		return nil, err
 	}
-	if _, err := clients.NormalizeReasoningEffort(settings.Agent.ReasoningEffort); err != nil {
-		return nil, fmt.Errorf("agent config: %w", err)
+	for _, level := range append(slices.Collect(maps.Values(settings.Agent.ReasoningEfforts)), settings.Agent.ReasoningEffort) {
+		if _, err := clients.NormalizeReasoningEffort(level); err != nil {
+			return nil, fmt.Errorf("agent config: %w", err)
+		}
 	}
 
 	spend := newSpendCap(settings.Agent, settings.Provider.Pricing, logger)
@@ -66,7 +69,6 @@ func NewSession(agentDeps SessionDeps, settings config.AppConfig) (*Session, err
 		// Explicit cache markers are opt-in per provider; automatic-caching
 		// providers leave this nil and see an unchanged request body.
 		promptCacheExtra: settings.Provider.PromptCache.RequestExtra(),
-		reasoningEffort:  settings.Agent.ReasoningEffort,
 		providerContext:  providerContext,
 		// Meter compaction spend into the session caps (issue #295);
 		// the meter is shared by pointer, so the runner's copy sees it.
@@ -315,16 +317,30 @@ func (s *Session) ListModels(ctx context.Context) ([]string, error) {
 
 func (s *Session) SessionID() string { return s.sessionID }
 
-// SetReasoningEffort validates and applies a level from the next request on.
+// SetReasoningEffort applies a level to the selected model from the next
+// request on and saves it for that model. A failed save is reported, but the
+// level still holds in this session.
 func (s *Session) SetReasoningEffort(level string) error {
 	normalized, err := clients.NormalizeReasoningEffort(level)
 	if err != nil {
 		return err
 	}
-	if g, ok := s.runner.modelGateway.(*OpenAIModelGateway); ok {
-		g.mu.Lock()
-		g.reasoningEffort = normalized
-		g.mu.Unlock()
+	g, ok := s.runner.modelGateway.(*OpenAIModelGateway)
+	if !ok {
+		return nil
+	}
+	model := cmp.Or(s.PendingModel(), g.Model())
+	normalized = cmp.Or(normalized, "default") // recorded, so it also overrides agent.reasoning_effort
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	next := maps.Clone(g.settings.ReasoningEfforts)
+	if next == nil {
+		next = map[string]string{}
+	}
+	next[model] = normalized
+	g.settings.ReasoningEfforts = next
+	if err := config.SetReasoningEffort(config.DefaultConfigPath(), model, normalized); err != nil {
+		return fmt.Errorf("reasoning effort %s holds for this session only, saving failed: %w", normalized, err)
 	}
 	return nil
 }
@@ -335,9 +351,7 @@ func (s *Session) ReasoningEffort() clients.ReasoningState {
 	kind, templateOK, thinkingOK := s.runner.providerContext.ReasoningSupport()
 	state.Kind = kind
 	if g, ok := s.runner.modelGateway.(*OpenAIModelGateway); ok {
-		g.mu.RLock()
-		state.Level = g.reasoningEffort
-		g.mu.RUnlock()
+		state.Level = g.reasoningLevel(cmp.Or(s.PendingModel(), g.Model()))
 	}
 	// A template that only knows enable_thinking still honours "none".
 	templateOK = templateOK || (thinkingOK && kind.DisablesThinking(state.Level))

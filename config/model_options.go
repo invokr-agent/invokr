@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/invokr-agent/invokr/support/fsutil"
 	inference "github.com/rivt-ai/go-inference-router"
 )
 
@@ -162,6 +163,23 @@ func SetModelOptions(path, model string, values map[string]string) error {
 		} else {
 			models[model] = next
 		}
+		return nil
+	})
+}
+
+// SavedReasoningEfforts reads the per-model levels as they are on disk now, so
+// a session opened later in the same run sees a level chosen since start-up.
+func SavedReasoningEfforts() (map[string]string, error) {
+	if Env("INVOKR_REASONING_EFFORT") != "" {
+		return nil, nil
+	}
+	cfg, _, err := fsutil.ReadJSON[AppConfig](DefaultConfigPath())
+	return cfg.Agent.ReasoningEfforts, err
+}
+
+func SetReasoningEffort(path, model, level string) error {
+	return editRawConfig(path, true, func(raw map[string]any) error {
+		childMap(childMap(raw, "agent"), "reasoning_efforts")[model] = level
 		return nil
 	})
 }

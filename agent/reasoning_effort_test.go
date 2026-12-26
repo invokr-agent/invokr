@@ -41,9 +41,9 @@ func TestGatewaySendsReasoningEffortPerProviderScale(t *testing.T) {
 		pc := NewProviderContext(0, "test")
 		pc.ApplyMetadata("test", tc.meta)
 		gateway := &OpenAIModelGateway{
-			provider: provider, model: "test", settings: config.AgentConfig{NativeToolRequestsDisabled: true},
+			provider: provider, model: "test", settings: config.AgentConfig{NativeToolRequestsDisabled: true, ReasoningEffort: tc.level},
 			tools: &tools.Caller{}, syntax: syntax.NewTaggedJSONSyntax(), logger: zap.NewNop(),
-			events: events.NewOrderedDispatcher(zap.NewNop()), providerContext: pc, reasoningEffort: tc.level,
+			events: events.NewOrderedDispatcher(zap.NewNop()), providerContext: pc,
 		}
 		if _, err := gateway.Continue(context.Background(), ContinueModelRequest{SessionID: "s1", Messages: []inference.Message{inference.UserMessage("hi")}}); err != nil {
 			t.Fatalf("%s: continue: %v", name, err)

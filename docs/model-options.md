@@ -61,9 +61,17 @@ file: that existing config path does not retain full file/profile/flag provenanc
 These options apply only to main model turns, including main-turn retries, not
 to summarizer/embedding calls. Total output includes hidden reasoning, visible
 text and tool arguments; it is **not a separate thinking-only budget**. Small
-caps can truncate reasoning or tool JSON. No defaults, retry limits, reasoning
-effort policy or context thresholds are changed. Existing Reasoning remains on
-the Session tab.
+caps can truncate reasoning or tool JSON. No defaults, retry limits or context
+thresholds are changed.
+
+## Reasoning level
+
+`/reasoning LEVEL`, or Reasoning on the Session tab, sets the level for the
+current model and saves it in `agent.reasoning_efforts`, so it is still set
+after `/clear`, a restart or a resume. A model without a saved level uses
+`agent.reasoning_effort`; `INVOKR_REASONING_EFFORT` wins over both at the start
+of a session. After tool results invokr limits thinking on llama.cpp to 1024 or
+2048 tokens, but only while no level is chosen.
 
 ## Extending the panel
 

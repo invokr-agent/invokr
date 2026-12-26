@@ -14,6 +14,17 @@ func (g *OpenAIModelGateway) modelOptionSettings() config.AgentConfig {
 	return g.settings // ModelOptions maps are immutable snapshots, replaced on save.
 }
 
+// reasoningLevel is the level the user chose for model, "" when none is.
+func (g *OpenAIModelGateway) reasoningLevel(model string) string {
+	settings := g.modelOptionSettings()
+	level, chosen := settings.ReasoningEfforts[model]
+	if !chosen {
+		level = settings.ReasoningEffort
+	}
+	level, _ = clients.NormalizeReasoningEffort(level) // NewSession rejected a bad one
+	return level
+}
+
 func (s *Session) ModelOptions() (string, []config.ModelOptionValue, error) {
 	g, ok := s.runner.modelGateway.(*OpenAIModelGateway)
 	if !ok {

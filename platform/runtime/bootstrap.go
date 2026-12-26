@@ -557,7 +557,11 @@ func (d *toolLayerDeps) newSession(sessionID string) (turn.IdentifiedSession, *a
 	broker := approval.NewBroker()
 	broker.Policy = d.policy
 	caller, promptSyntax := d.buildToolLayer(broker)
-	sess, err := agent.NewSession(d.sessionDeps(sessionID, caller, promptSyntax), d.app)
+	app := d.app
+	if saved, err := config.SavedReasoningEfforts(); err == nil {
+		app.Agent.ReasoningEfforts = saved
+	}
+	sess, err := agent.NewSession(d.sessionDeps(sessionID, caller, promptSyntax), app)
 	if err != nil {
 		caller.Close()
 		return nil, nil, fmt.Errorf("runtime: new chat session: %w", err)

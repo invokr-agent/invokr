@@ -2,6 +2,7 @@ package agent
 
 import (
 	"cmp"
+	"context"
 	"sync"
 	"time"
 
@@ -18,6 +19,8 @@ type ProviderContext struct {
 	model                  string
 	// caps is the /props probe result for the active model; reset on SetModel.
 	caps clients.ProviderMetadata
+	// probed closes once the running probe got its first answer or failure.
+	probed chan struct{}
 	// logger is optional; nil (the default in tests) simply mutes the
 	// minimum-window warning below.
 	logger *zap.Logger
@@ -172,7 +175,33 @@ func (r *Runner) refreshProviderMetadata(model string) {
 	if r == nil || r.provider == nil || r.providerContext == nil || model == "" {
 		return
 	}
-	go r.loadProviderMetadata(model)
+	probed := make(chan struct{})
+	r.providerContext.mu.Lock()
+	r.providerContext.probed = probed
+	r.providerContext.mu.Unlock()
+	go r.loadProviderMetadata(model, sync.OnceFunc(func() { close(probed) }))
+}
+
+const probeWait = 5 * time.Second
+
+// awaitProbe holds a request that carries a reasoning level until the provider
+// is known: before that the level has no field to go in. A server that does not
+// answer the probe delays the request by probeWait at most.
+func (c *ProviderContext) awaitProbe(ctx context.Context) {
+	if c == nil {
+		return
+	}
+	c.mu.RLock()
+	known, probed := c.caps.Reasoning != "", c.probed
+	c.mu.RUnlock()
+	if known || probed == nil {
+		return
+	}
+	select {
+	case <-probed:
+	case <-ctx.Done():
+	case <-time.After(probeWait):
+	}
 }
 
 // metadataProbeAttempts spans roughly a minute of exponential backoff. A
@@ -181,7 +210,8 @@ func (r *Runner) refreshProviderMetadata(model string) {
 // and the window stays stuck at the configured fallback for the whole run.
 const metadataProbeAttempts = 8
 
-func (r *Runner) loadProviderMetadata(model string) {
+func (r *Runner) loadProviderMetadata(model string, answered func()) {
+	defer answered()
 	for attempt := range metadataProbeAttempts {
 		if r.providerContext.Model() != model {
 			return
@@ -199,6 +229,7 @@ func (r *Runner) loadProviderMetadata(model string) {
 		default:
 			r.logger.Debug("provider metadata unavailable", zap.String("model", model), zap.Int("attempt", attempt+1), zap.Error(err))
 		}
+		answered()
 		select {
 		case <-r.backgroundContext.Done():
 			return

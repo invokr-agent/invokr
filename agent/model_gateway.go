@@ -559,6 +559,9 @@ func (g *OpenAIModelGateway) completeAttempt(ctx context.Context, messages []inf
 	if noThink {
 		messages = withThinkingPrefill(messages)
 	}
+	if g.reasoningLevel(model) != "" {
+		g.providerContext.awaitProbe(ctx)
+	}
 	req, err := clients.ApplyModelOptions(g.completionRequest(model, messages, sessionID, disableTools), g.modelOptionSettings())
 	if err != nil {
 		return completionOutput{}, err
@@ -592,7 +595,8 @@ func (g *OpenAIModelGateway) completionRequest(model string, messages []inferenc
 		req.ToolChoice = inference.ToolChoiceNone
 	}
 	kind, _, _ := g.providerContext.ReasoningSupport()
-	if budget := clients.LlamaCppToolResultBudget(messages); !disableTools && len(toolDefs) > 0 && kind == clients.ReasoningLlamaCpp && budget > 0 {
+	// A level the user chose wins over the automatic limit.
+	if budget := clients.LlamaCppToolResultBudget(messages); g.reasoningLevel(model) == "" && !disableTools && len(toolDefs) > 0 && kind == clients.ReasoningLlamaCpp && budget > 0 {
 		req.Extra = withExtra(req.Extra, "reasoning_budget_tokens", budget)
 	}
 	return req
@@ -641,9 +645,7 @@ func (g *OpenAIModelGateway) buildRequest(model string, messages []inference.Mes
 	}
 	// The level is sent only when it is on the scale the provider accepts.
 	kind, _, thinkingOK := g.providerContext.ReasoningSupport()
-	g.mu.RLock()
-	level := g.reasoningEffort
-	g.mu.RUnlock()
+	level := g.reasoningLevel(model)
 	if kind.Accepts(level) {
 		key, value := kind.Extra(level)
 		req.Extra = withExtra(req.Extra, key, value)

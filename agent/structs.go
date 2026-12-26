@@ -165,10 +165,7 @@ type OpenAIModelGateway struct {
 	// promptCacheExtra carries provider-specific explicit cache markers into
 	// every completion body; nil (the default) sends nothing extra.
 	promptCacheExtra map[string]any
-	// reasoningEffort is sent in the active provider's effort field while
-	// providerContext knows its scale; empty sends nothing.
-	reasoningEffort string
-	providerContext *ProviderContext
+	providerContext  *ProviderContext
 	// recordSummarizerSpend meters compaction/summarizer completions into the
 	// session spend cap (issue #295); nil disables metering (tests).
 	recordSummarizerSpend func(prompt, completion int64)
