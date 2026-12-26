@@ -1384,13 +1384,25 @@ func (m *model) flushQueued(turnInterrupted bool, err error) tea.Cmd {
 }
 
 func (m *model) updateCompaction() (tea.Model, tea.Cmd) {
+	m.drainToolEvents()
+	last := m.chatLog.Last()
+	failed := last != nil && strings.HasPrefix(last.text, summaryFailedNotice)
 	cancelled := m.stopping
 	if m.cancelSend != nil {
 		m.cancelSend()
 	}
 	m.compacting, m.compactingAt, m.cancelSend, m.stopping = false, time.Time{}, nil, false
-	if cancelled {
+	usage, known := sessionUsage(m.session)
+	switch {
+	case cancelled:
 		m.chatLog.Append(message{role: "tool", text: "⏹ compaction cancelled"})
+	case failed && usage.LatestPromptTokens+usage.LatestCompletionTokens == m.usage.LatestPromptTokens+m.usage.LatestCompletionTokens:
+		// The notice above says so.
+	case known && usage.LatestPromptTokens != m.usage.LatestPromptTokens:
+		m.usage = usage
+		m.chatLog.Append(message{role: "tool", text: "context after compaction, estimated: " + strings.TrimPrefix(contextUsageLine(usage), "context: ")})
+	case known && usage.LatestPromptTokens > 0:
+		m.chatLog.Append(message{role: "tool", text: "nothing old enough to compact"})
 	}
 	return m, m.flushQueued(cancelled, nil)
 }

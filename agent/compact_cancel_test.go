@@ -47,6 +47,25 @@ func TestCancelledCompactionKeepsHistory(t *testing.T) {
 	}
 }
 
+// The size of the last request counts messages a compaction removed.
+func TestCompactNowReplacesThePromptSize(t *testing.T) {
+	runner, seq := budgetRunner(t, config.AgentConfig{MaxTurns: 10}, 0, turn.TokenUsage{})
+	gateway := &hookSummaryGateway{seq, func(context.Context) (string, error) { return "summary", nil }}
+	runner.budget = &contextBudget{windowSize: 100000, compactPercent: 1, gateway: gateway, logger: runner.logger, events: runner.events}
+	runner.messages = []inference.Message{inference.SystemMessage("system"), inference.UserMessage("task")}
+	for range 20 {
+		runner.messages = append(runner.messages, inference.AssistantMessage(strings.Repeat("output ", 500)))
+	}
+	runner.usage.LatestPromptTokens, runner.usage.LatestCompletionTokens = 50000, 100
+	runner.contextState.providerPromptTokens = 50000
+	removed := estimatedMessageTokens(runner.messages)
+	runner.compactNow(context.Background(), "s1")
+	removed -= estimatedMessageTokens(runner.messages)
+	if u := runner.usage; removed <= 0 || u.LatestPromptTokens != 50100-removed || u.LatestCompletionTokens != 0 {
+		t.Fatalf("removed %d of 50100 tokens, usage says %d + %d", removed, u.LatestPromptTokens, u.LatestCompletionTokens)
+	}
+}
+
 // Over the window, a cancel while the prefetched summary is awaited must not fall
 // through to elision, which can finish without ever reaching the summarizer.
 func TestCancelledWaitForPrefetchKeepsHistory(t *testing.T) {

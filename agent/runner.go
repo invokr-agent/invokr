@@ -730,7 +730,8 @@ func stripTrailingInternalNudge(messages []inference.Message, steered []string) 
 }
 
 // compactNow runs a requested compaction between turns instead of at the
-// start of the next one.
+// start of the next one. The size of the last request counts what it removed, so
+// that is taken off until the provider reports the next one.
 func (r *Runner) compactNow(ctx context.Context, sessionID string) {
 	r.turn.Lock()
 	defer r.turn.Unlock()
@@ -742,8 +743,13 @@ func (r *Runner) compactNow(ctx context.Context, sessionID string) {
 	// Prepare re-arms a request it could not act on; an explicit /compact is done either way.
 	r.budget.forceCompaction.Store(false)
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.contextState.providerPromptTokens > 0 && state.providerPromptTokens == 0 { // rewritten
+		used, kept := r.usage.LatestPromptTokens+r.usage.LatestCompletionTokens, estimatedMessageTokens(messages)
+		r.usage.LatestPromptTokens = max(kept, used-estimatedMessageTokens(r.messages)+kept)
+		r.usage.LatestCompletionTokens = 0
+	}
 	r.messages, r.contextState = messages, state
-	r.mu.Unlock()
 }
 
 // prepareTurn takes steered messages twice: before the compaction, so their size
