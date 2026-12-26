@@ -110,9 +110,9 @@ func chromaTheme() string {
 		return syntaxTheme
 	}
 	if ui.Invokr.Dark {
-		return cmp.Or(ui.Invokr.Syntax, "tokyonight-night")
+		return cmp.Or(ui.Invokr.Syntax, "github-dark")
 	}
-	return cmp.Or(ui.Invokr.Syntax, "tokyonight-day")
+	return cmp.Or(ui.Invokr.Syntax, "github")
 }
 
 // renderPartialMarkdown is the streaming path: settled blocks come through

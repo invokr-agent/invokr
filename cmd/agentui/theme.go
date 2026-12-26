@@ -93,10 +93,14 @@ func (m *model) endPreview(keep bool) {
 }
 
 // settingsStyles colors the settings form. The default look keeps huh's own.
-func settingsStyles(isDark bool) *huh.Styles {
+func settingsStyles(bool) *huh.Styles {
 	t := ui.Invokr
 	if t.Background == nil {
-		return huh.ThemeCharm(isDark)
+		s := huh.ThemeCharm(t.Dark)
+		for _, f := range []*huh.FieldStyles{&s.Focused, &s.Blurred} { // huh's own is as bright as the ground
+			f.Option, f.UnselectedOption = t.Text, t.Text
+		}
+		return s
 	}
 	s := huh.ThemeBase(t.Dark)
 	for _, f := range []*huh.FieldStyles{&s.Focused, &s.Blurred} {
