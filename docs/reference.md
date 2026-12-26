@@ -89,51 +89,52 @@ auto-approval persistent — see the security model page.
 
 ## Configuration
 
-Common environment overrides:
+These are the settings that matter. They go into `~/.invokr/config.json`
+(`provider.model` is `{"provider": {"model": ...}}`); a variable wins over the
+file, and a flag over both.
 
-- `INVOKR_BASE_URL=http://localhost:8080`
-- `INVOKR_MODEL=<model>` (unset: the first model the server lists). `--model`,
-  `INVOKR_MODEL` and `/model` take any name, with a notice when the server does
-  not list it
-- `INVOKR_PROVIDER_API_KEY=...`: the key for the configured server (or
-  `provider.api_key`). `OPENAI_API_KEY` is used for `https://api.openai.com`
-  only; to send it to another server, set `INVOKR_PROVIDER_API_KEY="$OPENAI_API_KEY"`
-- `INVOKR_MEMORY_DIR=/path/to/markdown-memory`
-- `INVOKR_TOOLBOX_DIR=/path/to/toolbox`
-- `INVOKR_TOOLBOX_ISOLATE_ENV=true`
-- `INVOKR_TOOLBOX_ENV=KEY=value,OTHER=value`
-- `INVOKR_GO_CACHE_DIR=/tmp/invokr-go-cache`
-- `INVOKR_BROWSER_AGENT_STATE=/tmp/invokr-browser`
-- `INVOKR_SHELL_ALLOWED_COMMANDS=ls,git,pwd,go,gofmt`
-- `INVOKR_SHELL_DISABLED=true`
-- `INVOKR_TOOL_RESULT_KEEP_TURNS=3`: tool results older than this many
-  assistant turns collapse to a one-line stub, ahead of compaction; the newest
-  error per tool and results the last reply referenced stay longer.
-- `INVOKR_TOOL_RESULT_AGE_TURNS=8`: batches that collapse. Nothing is rewritten
-  until an eligible result is older than this many turns, and then everything
-  past the keep window collapses in one pass — rewriting history every turn
-  would invalidate the prompt-prefix cache every turn. `0` ages on every pass;
-  any other value must be at least the keep window.
-- `INVOKR_CORE_TOOLS=schedule,delegate_task` (config `tools.core`): add
-  optional tools to the protected core, so their full schemas ship from the
-  first turn and the model calls them directly, with no `tools` enable/run
-  step. They cannot be disabled in-session.
-- `INVOKR_TOOLS=read_file,apply_patch,shell` (or `--tools`): advertise only
-  these tools to the model. Everything is still registered and loaded; a
-  narrower list just cuts tool-selection dilution, which small models are
-  sensitive to. Unset advertises every tool, but only the core set (`shell`,
-  `read_file`, `edit`, `file_search`, `git_read`, `tool_search`, `todo`)
-  ships its full schema each turn; the rest is listed by name and loads on
-  `tool_search` or its first call. A set allowlist ships every named schema.
-- `INVOKR_TODO_DISABLED=true`: omit the `todo` tool and its planning rule.
+| Key | Variable | What it does |
+| --- | --- | --- |
+| `provider.base_url` | `INVOKR_BASE_URL` | Address of the model server; `--base-url` |
+| `provider.model` | `INVOKR_MODEL` | Model name; unset takes the first one the server lists; `--model` |
+| `provider.api_key` | `INVOKR_PROVIDER_API_KEY` | Key for that server. `OPENAI_API_KEY` is used for `https://api.openai.com` only; to send it to another server, set `INVOKR_PROVIDER_API_KEY="$OPENAI_API_KEY"` |
+| `provider.context_window_tokens` | `INVOKR_CONTEXT_WINDOW_TOKENS` | Window size, for a server that does not report it |
+| `provider.reasoning_format` | `INVOKR_REASONING_FORMAT` | How a server invokr does not know takes the [reasoning level](model-options.md#reasoning-level) |
+| `agent.reasoning_effort` | `INVOKR_REASONING_EFFORT` | Reasoning level for models without one of their own |
+| `agent.model_options` | | Output limit, temperature and top p [per model](model-options.md) |
+| `agent.n_predict` | `INVOKR_N_PREDICT` | Output limit of one reply, 16384 tokens |
+| `agent.max_turns` | `INVOKR_AGENT_MAX_TURNS` | Turn budget of a run, 40 |
+| `agent.max_session_cost` | `INVOKR_AGENT_MAX_SESSION_COST` | Stop at this cost; needs the prices under `provider.pricing` |
+| `session_mode` | | `manual` (default), `auto` or `plan`; `--mode` |
+| `workspace.reads` | `INVOKR_WORKSPACE_READS` | `ask` before reads outside the project, or `workspace` to refuse them |
+| `workspace.extra_roots` | `INVOKR_WORKSPACE_EXTRA_ROOTS` | More folders the agent may work in |
+| `workspace.readonly_roots` | `INVOKR_WORKSPACE_READONLY_ROOTS` | More folders the agent may read |
+| `shell.allowed_commands` | `INVOKR_SHELL_ALLOWED_COMMANDS` | Commands that may run; see [Shell tool](#shell-tool) |
+| `shell.env_passthrough` | `INVOKR_SHELL_ENV_PASSTHROUGH` | Variables shell commands may see |
+| `tools.allowlist` | `INVOKR_TOOLS` | Offer the model only these tools; `--tools` |
+| `mcp.servers` | | MCP servers |
+| `memory.dir` | `INVOKR_MEMORY_DIR` | Where memory and sessions are kept |
+| `ui.theme` | `INVOKR_THEME` | See [Themes](#themes) |
+| `ui.notify` | `INVOKR_NOTIFY` | `off` (default), `bell` or `desktop` when a turn ends |
+
+`INVOKR_HOME` moves `~/.invokr`. A list in a variable is separated by commas.
+Every other setting is advanced: [all of them, with defaults](advanced-settings.md).
+
+`tools.allowlist` cuts tool-selection dilution, which small models are sensitive
+to: every tool stays registered, but only the named ones are offered, each with
+its full schema. Unset offers every tool, but only the core set (`shell`,
+`read_file`, `edit`, `file_search`, `git_read`, `tool_search`, `todo`) ships its
+full schema each turn; the rest is listed by name and loads on `tool_search` or
+its first call. `tools.core` (`INVOKR_CORE_TOOLS`) adds tools to that core set.
 
 Runtime config is centralized in `config.AppConfig`.
 
 ## Model selection
 
 At startup Invokr checks the configured model against the provider's
-`/v1/models` list and falls back to the first advertised model if it is missing
-(logged as a warning). Inside the TUI, `/model` lists available models and
+`/v1/models` list, falls back to the first advertised model if it is missing, and
+says so. A name given with `--model`, `INVOKR_MODEL` or `/model` is used as it is,
+with a notice when the server does not list it. Inside the TUI, `/model` lists available models and
 `/model <id>` switches for the session. Set the default with `INVOKR_MODEL` or
 `provider.model` in config.
 

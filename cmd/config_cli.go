@@ -68,7 +68,7 @@ func renderConfigSummary(out io.Writer, app *config.AppConfig) error {
 			return err
 		}
 	}
-	_, err := fmt.Fprintln(out, r.muted("\ninvokr config --json for every setting"))
+	_, err := fmt.Fprintln(out, r.muted("\ninvokr config --json for every setting; docs/reference.md says which ones matter"))
 	return err
 }
 

@@ -131,7 +131,8 @@ Sandboxing is Linux-only by design, as it relies on user namespaces. Run
 
 ### Documentation
 
-- [docs/reference.md](docs/reference.md): the full manual.
+- [docs/reference.md](docs/reference.md): the full manual, with the settings that matter.
+- [docs/advanced-settings.md](docs/advanced-settings.md): every other setting.
 - [docs/security-model.md](docs/security-model.md): what each execution path can do and where the boundaries are not.
 - [docs/memory.md](docs/memory.md): memory tiers, models and forgetting.
 - [docs/agents/README.md](docs/agents/README.md): codebase orientation.
