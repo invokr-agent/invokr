@@ -209,7 +209,13 @@ func sandboxPlan(bash string, plan preparedShellCommand) sandbox.Plan {
 	// Only go needs a writable cache, and only its build cache: mounting all
 	// of os.UserCacheDir() exposed every other workspace living under it.
 	if slices.Contains(plan.commands, "go") {
-		sb.RW = append(sb.RW, goBuildCache())
+		cache := goBuildCache()
+		// A mount needs an existing folder; go cannot create this one from
+		// inside. In a source folder it is go's own to create, or Plan's to refuse.
+		if filepath.IsAbs(cache) && !slices.ContainsFunc(plan.roots, func(root string) bool { return workspace.Overlaps(root, cache) }) {
+			_ = os.MkdirAll(cache, 0o700) // go reports a missing cache itself
+		}
+		sb.RW = append(sb.RW, cache)
 		// The module cache go reads its dependencies from lives outside the
 		// workspace too. Unmounted, every build inside the sandbox fails on a
 		// cache miss it cannot fill: the network tier it would need to refetch
