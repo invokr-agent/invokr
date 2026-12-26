@@ -153,9 +153,7 @@ func registerRootFlags(rootCmd *cobra.Command, appConfig *config.AppConfig, logV
 	rootCmd.SetVersionTemplate("invokr {{.Version}}\n")
 	rootCmd.AddGroup(rootCommandGroups()...)
 	rootCmd.SetHelpCommandGroupID(groupConfigure)
-	// Shell completion is a one-time install step, not a daily command: keep it
-	// runnable, out of help.
-	rootCmd.CompletionOptions.HiddenDefaultCmd = true
+	rootCmd.SetCompletionCommandGroupID(groupConfigure)
 	return session
 }
 

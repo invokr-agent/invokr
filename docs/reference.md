@@ -30,6 +30,7 @@ invokr doctor                # diagnose provider, model, sandbox, interpreters, 
 invokr provider              # list/install verified model-provider binaries; set-key stores credentials
 invokr config                # print effective config (secrets redacted); profiles/use switch profiles
 invokr version               # same as --version
+invokr completion <shell>    # print the completion script for bash, zsh, fish or powershell
 invokr setup                 # first-run configuration
 ```
 

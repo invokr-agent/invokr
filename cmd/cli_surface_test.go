@@ -236,3 +236,16 @@ func TestRuntimeErrorsDoNotPrintUsage(t *testing.T) {
 		t.Fatalf("runtime failure printed the usage block:\n%s", out.String())
 	}
 }
+
+func TestHelpNamesShellCompletion(t *testing.T) {
+	root := testRoot(t)
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetArgs([]string{"--help"})
+	if err := root.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "\n  completion ") {
+		t.Fatalf("help does not name completion:\n%s", out.String())
+	}
+}

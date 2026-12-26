@@ -32,6 +32,15 @@ you can also run:
 go install github.com/invokr-agent/invokr@latest
 ```
 
+Tab completion for bash, zsh, fish and PowerShell comes from `invokr completion`;
+`invokr completion <shell> --help` shows how to install it for good. For the
+current shell:
+
+```bash
+source <(invokr completion bash)   # zsh: source <(invokr completion zsh)
+invokr completion fish | source    # fish
+```
+
 Building from source is covered in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ### Getting started
