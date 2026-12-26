@@ -809,14 +809,11 @@ func (m *model) updateResponse(msg responseMsg) (tea.Model, tea.Cmd) {
 		m.stopping = false
 		m.chatLog.Append(message{role: "tool", text: "⏹ stopped"})
 		m.saveInterrupted()
-		m.recordedWarning = fmt.Sprintf("Interrupted · %d recorded · Alt+R", len(msg.evidence))
+		m.recordedWarning = recordedHint("Interrupted", len(msg.evidence))
 	case msg.err != nil:
 		m.err = msg.err
 		m.chatLog.Append(message{role: "error", text: clients.DescribeError(msg.err)})
-		m.recordedWarning = ""
-		if len(msg.evidence) > 0 {
-			m.recordedWarning = fmt.Sprintf("Failed · %d recorded · Alt+R", len(msg.evidence))
-		}
+		m.recordedWarning = recordedHint("Failed", len(msg.evidence))
 	default:
 		m.usage = msg.usage
 		m.hasUsage = true
@@ -831,7 +828,7 @@ func (m *model) updateResponse(msg responseMsg) (tea.Model, tea.Cmd) {
 		m.recordedWarning = executionWarning(msg.failures, msg.evidence)
 	}
 	prefix := ""
-	if errors.Is(msg.err, context.Canceled) || strings.HasPrefix(m.recordedWarning, "Interrupted") {
+	if interrupted {
 		prefix = "Interrupted — incomplete\n"
 	}
 	m.recorded = m.chatLog.historyView(prefix, m.turnStart, msg.failures, msg.evidence)
@@ -1135,6 +1132,15 @@ func (m *model) showRecorded() {
 // executionWarning is the footer note after a turn whose calls did not all
 // complete cleanly: errors, denials, failures, non-zero exits ("flagged") and
 // unfinished calls, counted together in plain words. Alt+R has the breakdown.
+// recordedHint points at the recorded calls of a turn that did not finish, or is
+// empty when it made none.
+func recordedHint(outcome string, calls int) string {
+	if calls == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s · %d recorded · Alt+R", outcome, calls)
+}
+
 func executionWarning(failures []turn.ToolOutcome, evidence []turn.ExecutionEvidence) string {
 	// Each failed call is in both lists; the evidence is the fuller one.
 	n, denied := 0, 0
