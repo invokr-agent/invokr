@@ -71,6 +71,18 @@ func (c *Caller) SetToolEnabled(ctx context.Context, id, name string, enabled bo
 	if enabled {
 		action = "enable"
 	}
+	if err := c.StartToolSession(id); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	if state := c.managed[id]; c.optionalAllowed(name) {
+		state.UserDisabled = slices.DeleteFunc(slices.Clone(state.UserDisabled), func(n string) bool { return n == name })
+		if !enabled {
+			state.UserDisabled = append(state.UserDisabled, name)
+		}
+		c.managed[id] = state // changeEnabled saves it
+	}
+	c.mu.Unlock()
 	_, err := c.manageTools(core.WithSessionID(ctx, id), tool_search.Args{Action: action, Names: []string{name}})
 	return err
 }
@@ -112,6 +124,11 @@ func (c *Caller) changeEnabled(ctx context.Context, id string, args tool_search.
 		}
 	}
 	state := c.managed[id]
+	if args.Action == "enable" {
+		if i := slices.IndexFunc(args.Names, func(name string) bool { return slices.Contains(state.UserDisabled, name) }); i >= 0 {
+			return "", fmt.Errorf("the user switched %q off for this session; work without it", args.Names[i])
+		}
+	}
 	state.Enabled = slices.DeleteFunc(slices.Clone(state.Enabled), func(name string) bool { return slices.Contains(args.Names, name) })
 	if args.Action == "enable" {
 		state.Enabled = append(state.Enabled, args.Names...)
@@ -175,21 +192,29 @@ func (c *Caller) registered(name string) bool {
 	return c.native[name].handler != nil
 }
 
+// checkManagedCall lets an optional tool run. One that is still off is switched
+// on first, by the same manager call the model would make, so the same policy
+// and the same question apply; the tool's own approval follows as usual.
 func (c *Caller) checkManagedCall(ctx context.Context, call *core.ToolCall) error {
 	id := core.SessionIDFromContext(ctx)
 	c.mu.RLock()
-	defer c.mu.RUnlock()
 	state, active := c.managed[id]
-	if !active || c.protectedTool(call.Name) {
+	c.mu.RUnlock()
+	if !active || c.protectedTool(call.Name) || call.Name == "create_tool" && call.Managed {
 		return nil
 	}
-	if !call.Managed {
-		return fmt.Errorf("optional tool %q must be called through tools.run after enabling", call.Name)
+	if managementHidden(call.Name) {
+		return fmt.Errorf(`%q is not called directly; create a tool with tools {"action":"create","definition":{...}}`, call.Name)
 	}
-	if call.Name != "create_tool" && !slices.Contains(state.Enabled, call.Name) {
-		return fmt.Errorf("tool %q is disabled; use tools.enable first", call.Name)
+	if slices.Contains(state.Enabled, call.Name) {
+		return nil
 	}
-	return nil
+	args, err := json.Marshal(tool_search.Args{Action: "enable", Names: []string{call.Name}})
+	if err != nil {
+		return err
+	}
+	_, err = c.HandleCall(ctx, &core.ToolCall{Name: "tools", Arguments: args})
+	return err
 }
 
 func (c *Caller) createdTool(ctx context.Context, call *core.ToolCall, result string) (string, error) {

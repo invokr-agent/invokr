@@ -42,9 +42,12 @@ func TestC02_ProgressiveToolDisclosure(t *testing.T) {
 		waitForSessionTool(t, s, "mcp_fixture_echo")
 	})
 
-	// Direct optional invocation is rejected, then explicit enable/run succeeds.
-	if failures := got.failureKinds(); len(failures) != 1 || failures[0].Tool != "mcp_fixture_echo" {
+	// A direct call switches the tool on; explicit enable/run works too.
+	if failures := got.failureKinds(); len(failures) != 0 {
 		t.Fatalf("failures: %+v", failures)
+	}
+	if !requestsContain(provider.Snapshot().CompletionRequests, "echo: early") {
+		t.Fatal("direct call did not run")
 	}
 	requests := provider.Snapshot().CompletionRequests
 	if !strings.Contains(toolResults(requests), "core.txt") {
@@ -76,8 +79,8 @@ func TestC02_ProgressiveToolDisclosure(t *testing.T) {
 	got2 := runInProcWhen(t, home2, provider2.URL(), "call directly again", grantAll, func(s runtime.Services) {
 		waitForSessionTool(t, s, "mcp_fixture_echo")
 	})
-	if failures := got2.failureKinds(); len(failures) != 1 || failures[0].Tool != "mcp_fixture_echo" {
-		t.Fatalf("fresh session must start disabled: %+v", failures)
+	if failures := got2.failureKinds(); len(failures) != 0 {
+		t.Fatalf("first direct call: %+v", failures)
 	}
 	freshRequests := provider2.Snapshot().CompletionRequests
 	fresh, err := json.Marshal(freshRequests[0].Tools)

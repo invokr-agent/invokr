@@ -62,7 +62,11 @@ func LoadSystemTools(
 	memory.RegisterMemoryTools(caller, deps)
 	delegate.RegisterDelegateTool(caller, deps)
 	session_search.RegisterSessionSearchTool(caller, deps)
-	retrieval.RegisterRetrievalTool(caller, deps, wsp)
+	// Opt-in by name: it finds text documents and memory, not code, so by
+	// default a model is better served by file_search and the lsp tools.
+	if slices.Contains(slices.Concat(deps.App.Tools.Core, deps.App.Tools.Allowlist), retrieval.ToolName) {
+		retrieval.RegisterRetrievalTool(caller, deps, wsp)
+	}
 	mcp.RegisterMCPTools(caller, deps, l)
 	if deps.App.Shell.IsEnabled() {
 		shell.RegisterShellTool(caller, deps, wsp)

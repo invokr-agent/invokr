@@ -10,6 +10,8 @@ import (
 type ToolState struct {
 	Enabled []string      `json:"enabled"`
 	Catalog []ToolListing `json:"catalog"`
+	// UserDisabled are tools the user switched off; the model cannot undo it.
+	UserDisabled []string `json:"user_disabled,omitempty"`
 }
 type ToolListing struct {
 	Name        string `json:"name"`

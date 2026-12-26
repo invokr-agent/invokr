@@ -13,10 +13,12 @@ import (
 
 	"github.com/invokr-agent/invokr/capability/approval"
 	"github.com/invokr-agent/invokr/capability/syntax"
+	"github.com/invokr-agent/invokr/constants"
 	"github.com/invokr-agent/invokr/platform/events"
 	turnpkg "github.com/invokr-agent/invokr/platform/turn"
 	"github.com/invokr-agent/invokr/support/strutil"
 	"github.com/invokr-agent/invokr/tools/core"
+	"github.com/invokr-agent/invokr/tools/system/shell"
 	"github.com/invokr-agent/invokr/tools/system/tool_search"
 
 	inference "github.com/rivt-ai/go-inference-router"
@@ -256,16 +258,19 @@ func (p *TurnProcessor) runCallsParallel(ctx context.Context, turn int, calls []
 }
 
 // runCallsInOrder executes a batch that writes or runs code one call at a
-// time, in the order the model emitted it, and stops at the first hard
-// failure. A small model's `[edit, shell "pytest"]` batch is a sequence,
-// not a set: racing the test against the edit, or running it after the edit
-// was rejected, reports "the fix didn't work" for a fix that never landed.
+// time, in the order the model emitted it. With a plain edit in the batch it
+// stops at the first hard failure. A small model's `[edit, shell "pytest"]`
+// batch is a sequence, not a set: racing the test against the edit, or running
+// it after the edit was rejected, reports "the fix didn't work" for a fix that
+// never landed. Commands alone all run: one probe's failure says nothing about
+// its neighbours.
 func (p *TurnProcessor) runCallsInOrder(ctx context.Context, turn int, calls []inference.ToolCall) []nativeCallResult {
 	results, batch := make([]nativeCallResult, 0, len(calls)), time.Now()
+	stops := p.batchHas(calls, func(c core.ToolCapabilities) bool { return c.WritesWorkspace && !c.ExecutesCode })
 	for i, nativeCall := range calls {
 		res := p.processNativeCallSafe(approval.WithCall(ctx, nativeCall.ID, batch, i), turn, nativeCall)
 		results = append(results, res)
-		if !isHardFailure(res.outcome) {
+		if !stops || !isHardFailure(res.outcome) {
 			continue
 		}
 		for _, rest := range calls[i+1:] {
@@ -277,16 +282,17 @@ func (p *TurnProcessor) runCallsInOrder(ctx context.Context, turn int, calls []i
 	return results
 }
 
-// batchNeedsOrder reports whether the batch contains a plain workspace edit
-// (a tool that writes but does not run code, e.g. edit or apply_patch).
-// Only then is the batch a sequence — `[edit, shell "pytest"]` — where
-// racing the check against the edit, or running it after the edit was
-// rejected, reports "the fix didn't work" for a fix that never landed. A
-// batch of independent commands (several shell calls, a matrix of toolbox
-// probes) keeps running in parallel, so approval queueing and one probe's
-// failure do not serialize or skip its neighbours.
+// batchNeedsOrder reports whether any call of the batch may write: `mkdir out`
+// and `touch out/a` in one reply are a sequence. Reads alone, read-only shell
+// lines included, stay parallel.
 func (p *TurnProcessor) batchNeedsOrder(calls []inference.ToolCall) bool {
-	if len(calls) < 2 || p.tools == nil {
+	return len(calls) > 1 && p.batchHas(calls, func(c core.ToolCapabilities) bool { return c.WritesWorkspace })
+}
+
+// batchHas reports whether a tool the batch calls has matching capabilities; a
+// change of the tool set always matches.
+func (p *TurnProcessor) batchHas(calls []inference.ToolCall, match func(core.ToolCapabilities) bool) bool {
+	if p.tools == nil {
 		return false
 	}
 	names := make([]string, 0, len(calls))
@@ -299,11 +305,12 @@ func (p *TurnProcessor) batchNeedsOrder(calls []inference.ToolCall) bool {
 			}
 			name = args.Name
 		}
-		names = append(names, name)
+		if name != constants.ShellToolName || !shell.ReadOnlyCall([]byte(call.Arguments)) {
+			names = append(names, name)
+		}
 	}
 	return slices.ContainsFunc(p.tools.Specs(), func(spec core.ToolSpec) bool {
-		c := spec.Metadata.Capabilities
-		return c.WritesWorkspace && !c.ExecutesCode && slices.Contains(names, spec.Name)
+		return match(spec.Metadata.Capabilities) && slices.Contains(names, spec.Name)
 	})
 }
 

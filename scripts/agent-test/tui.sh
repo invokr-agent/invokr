@@ -21,7 +21,7 @@ pane() {
 start_ui() {
   local session=$1
   local launch
-  printf -v launch 'cd %q && exec env INVOKR_HOME=%q INVOKR_MEMORY_DIR=%q INVOKR_SKILLS_DIR=%q INVOKR_WORKSPACE_ROOT=%q INVOKR_CODE_INTERPRETER_SESSION_DIR=%q INVOKR_TOOLBOX_DIR=%q INVOKR_TOOLBOX_VENV_DIR=%q TOKF_HOME=%q %q --log-output %q agent --log-view --log-level=warn' \
+  printf -v launch 'cd %q && exec env INVOKR_CORE_TOOLS=retrieval INVOKR_HOME=%q INVOKR_MEMORY_DIR=%q INVOKR_SKILLS_DIR=%q INVOKR_WORKSPACE_ROOT=%q INVOKR_CODE_INTERPRETER_SESSION_DIR=%q INVOKR_TOOLBOX_DIR=%q INVOKR_TOOLBOX_VENV_DIR=%q TOKF_HOME=%q %q --log-output %q agent --log-view --log-level=warn' \
     "$REPO" "$SANDBOX_HOME" "$SANDBOX_HOME" "$SANDBOX_HOME/skills" "$SANDBOX_WS" \
     "$SANDBOX_HOME/code_interpreter" "$REPO/toolbox" "$SANDBOX_HOME/toolbox-venv" "$TOKF_HOME" \
     "$BIN" "$SANDBOX_HOME/invokr.log"

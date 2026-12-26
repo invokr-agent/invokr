@@ -70,37 +70,110 @@ func TestManagerSessionStateAndAtomicChanges(t *testing.T) {
 		t.Fatal("manager disabled")
 	}
 }
-func TestManagerRejectsDisabledAndDirectOptional(t *testing.T) {
+
+// A direct call of an optional tool switches it on; one the user or the
+// operator took away stays away, however it is called.
+func TestDirectCallSwitchesAnOptionalToolOn(t *testing.T) {
+	ctx := approved(core.WithSessionID(context.Background(), "one"))
+	for _, managed := range []bool{false, true} {
+		call := &core.ToolCall{Name: "optional", Arguments: json.RawMessage(`{}`), Managed: managed}
+		c := managementCaller(t, t.TempDir())
+		if err := c.StartToolSession("one"); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if out, err := c.HandleCall(ctx, call); err != nil || out != "executed" {
+				t.Fatalf("direct call: %q %v", out, err)
+			}
+		}
+		if !slices.Contains(c.managed["one"].Enabled, "optional") {
+			t.Fatal("tool not recorded as enabled")
+		}
+
+		if err := c.SetToolEnabled(ctx, "one", "optional", false); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.HandleCall(ctx, call); err == nil || !strings.Contains(err.Error(), "the user switched") {
+			t.Fatalf("tool the user switched off: %v", err)
+		}
+		if _, err := managerCall(t, c, "one", `{"action":"enable","names":["optional"]}`); err == nil {
+			t.Fatal("the model switched it back on")
+		}
+		resumed := managementCaller(t, c.app.App.Memory.Dir)
+		if err := resumed.StartToolSession("one"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := resumed.HandleCall(ctx, call); err == nil {
+			t.Fatal("resume forgot the user's switch")
+		}
+		if err := c.SetToolEnabled(ctx, "one", "optional", true); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.HandleCall(ctx, call); err != nil {
+			t.Fatalf("after the user switched it on: %v", err)
+		}
+
+		restricted := managementCaller(t, t.TempDir())
+		restricted.app.App.Tools.Allowlist = []string{"read"}
+		if err := restricted.StartToolSession("one"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := restricted.HandleCall(ctx, call); err == nil {
+			t.Fatal("tool outside the allowlist ran")
+		}
+		scoped := context.WithValue(ctx, core.ToolScopeKey{}, map[string]struct{}{"tools": {}})
+		if _, err := managementCallerStarted(t).HandleCall(scoped, call); err == nil {
+			t.Fatal("tool outside the subagent's scope ran")
+		}
+	}
+}
+
+func managementCallerStarted(t *testing.T) *Caller {
+	t.Helper()
 	c := managementCaller(t, t.TempDir())
 	if err := c.StartToolSession("one"); err != nil {
 		t.Fatal(err)
 	}
-	ctx := core.WithSessionID(context.Background(), "one")
-	call := &core.ToolCall{Name: "optional", Arguments: json.RawMessage(`{}`)}
-	for _, managed := range []bool{false, true} {
-		call.Managed = managed
-		if _, err := c.HandleCall(ctx, call); err == nil {
-			t.Fatal("disabled target ran")
+	return c
+}
+
+// The direct call meets the same questions as enable + run.
+func TestDirectCallAsksWhatEnableAndRunAsk(t *testing.T) {
+	asked := func(calls ...*core.ToolCall) []string {
+		broker := approval.NewBroker()
+		broker.Policy = approval.NewPolicy(approval.Manual, false)
+		var seen []string
+		defer approval.Drain(broker, func(req approval.Request) approval.Decision {
+			seen = append(seen, req.Tool+" "+req.Subject)
+			return approval.Decision{Approved: true}
+		})()
+		c := NewCaller(core.CallerDeps{App: config.AppConfig{Memory: config.MemoryConfig{Dir: t.TempDir()}, Toolbox: config.ToolboxConfig{Dir: t.TempDir()}}, Policy: broker.Policy, Approver: broker})
+		defer c.Close()
+		core.Register(c, core.Tool[map[string]any]{
+			Spec:     core.ToolSpec{Name: "probe"},
+			Approver: broker,
+			Approve: func(context.Context, map[string]any) core.ApprovalDecision {
+				return core.Ask(approval.Request{Tool: "probe", Subject: "its own question"})
+			},
+			Execute: func(context.Context, map[string]any) (string, error) { return "ok", nil },
+		})
+		if err := c.StartToolSession("one"); err != nil {
+			t.Fatal(err)
 		}
+		for _, call := range calls {
+			if _, err := c.HandleCall(core.WithSessionID(context.Background(), "one"), call); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return seen
 	}
-	if _, err := managerCall(t, c, "one", `{"action":"enable","names":["optional"]}`); err != nil {
-		t.Fatal(err)
-	}
-	call.Managed = false
-	if _, err := c.HandleCall(ctx, call); err == nil {
-		t.Fatal("direct optional call ran")
-	}
-	call.Managed = true
-	if out, err := c.HandleCall(ctx, call); err != nil || out != "executed" {
-		t.Fatalf("run: %q %v", out, err)
-	}
-	if _, err := managerCall(t, c, "one", `{"action":"disable","names":["optional"]}`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := c.HandleCall(ctx, call); err == nil {
-		t.Fatal("disabled target ran")
+	direct := asked(&core.ToolCall{Name: "probe", Arguments: json.RawMessage(`{}`)})
+	steps := asked(&core.ToolCall{Name: "tools", Arguments: json.RawMessage(`{"action":"enable","names":["probe"]}`)}, &core.ToolCall{Name: "probe", Arguments: json.RawMessage(`{}`), Managed: true})
+	if !slices.Equal(direct, steps) || !slices.Contains(direct, "probe its own question") {
+		t.Fatalf("direct asked %q, enable + run asked %q", direct, steps)
 	}
 }
+
 func TestManagerHonorsOperatorRestrictions(t *testing.T) {
 	c := managementCaller(t, t.TempDir())
 	c.app.App.Tools.Allowlist = []string{"read"}
@@ -253,7 +326,7 @@ func TestCoreToolPolicyIsCallerScoped(t *testing.T) {
 				}
 			}
 			_, err = c.HandleCall(ctx, &core.ToolCall{Name: "optional", Arguments: json.RawMessage(`{}`)})
-			if (err == nil) != tc.core {
+			if tc.core && err != nil {
 				t.Errorf("direct execution: %v", err)
 			}
 			_, err = c.ResolveToolCall(ctx, &core.ToolCall{Name: "tools", Arguments: json.RawMessage(`{"action":"run","name":"optional","arguments":{}}`)})

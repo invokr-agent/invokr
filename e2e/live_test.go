@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/invokr-agent/invokr/config"
 )
 
 func TestLiveC03_ShellSelection(t *testing.T) {
@@ -33,6 +35,9 @@ func testLiveToolSelection(t *testing.T, id, tool, prompt string) {
 	baseURL := requireLive(t)
 	home := newHome(t, baseURL)
 	home.live = true
+	if tool == "retrieval" {
+		rewriteConfig(t, &home, func(app *config.AppConfig) { app.Tools.Core = []string{tool} })
+	}
 	result := runExec(t, home, baseURL, prompt)
 	if result.Err != nil {
 		t.Fatalf("[%s] exec failed: exit=%d err=%v", id, result.ExitCode, result.Err)

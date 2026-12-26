@@ -14,7 +14,7 @@ func NewIndexCmd(services func() (runtime.Services, error)) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "index",
 		Short:   "Build the retrieval index over the workspace",
-		Long:    "The retrieval tool searches workspace docs mirrored into the memory\nstore as doc records. Building them up front makes the first search in\na session fast; without it the workspace is indexed lazily, and very\nlarge workspaces are skipped unless --allow-large says otherwise.\n\nRe-running it re-syncs changed docs and prunes records whose files\nare gone.",
+		Long:    "The optional retrieval tool (name it in tools.core) searches workspace\n.md and .txt files, not code, mirrored into the memory\nstore as doc records. Building them up front makes the first search in\na session fast; without it the workspace is indexed lazily, and very\nlarge workspaces are skipped unless --allow-large says otherwise.\n\nRe-running it re-syncs changed docs and prunes records whose files\nare gone.",
 		Example: "  invokr index\n  invokr index --allow-large\n  invokr index status",
 		Args:    cobra.NoArgs,
 		GroupID: groupInspect,

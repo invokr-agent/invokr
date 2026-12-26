@@ -75,6 +75,7 @@ Two opt-in extensions, both default-off:
 `capability/approval.Broker` is the request/decision seam tools use to ask for
 permission. `ApprovalQueue` sits in front of it for the interactive UI: when
 parallel tool calls each raise an approval, the requests accumulate as a batch.
+Calls of one reply that write run in order, so they ask one after the other.
 The TUI panel (`approval queue (N pending)`) lets the user decide per-item
 (`y`/`n`) or all at once (`Y` yes all, `N`/`esc` no all). `DecideAll`
 resolves every pending request with one decision. In non-interactive `exec`, an

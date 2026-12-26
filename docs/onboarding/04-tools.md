@@ -23,9 +23,9 @@ interface.
 
 **Deferred visibility.** Tools with `Metadata.AlwaysVisible=false` appear in
 prompts as name+description only (no schema) until the model calls
-`tool_search` with `include_schema=true`, which calls `MarkSchemasLoaded` for
-the session. `HandleCall` rejects calls to unloaded tools with a hint to use
-`tool_search`. Session state is dropped by `ForgetSession` when the session
+`tools` with `action: enable`. A direct call of a tool that is still off goes
+through the same enable step first (same question, same allowlist and subagent
+scope), then runs; a tool the user switched off in `/tools` is refused. Session state is dropped by `ForgetSession` when the session
 ends (wired through `agent.Session.Close`). This keeps
 big tool sets (MCP, toolbox) from bloating every prompt.
 
@@ -73,7 +73,7 @@ sandbox planning. Convention: each tool lives in
 | `file_search` | Filename/literal/regex search over workspace files (git-aware, scored) |
 | `web_search` | Brave/Tavily/custom HTTP/SearXNG (auto-started local container; `INVOKR_WEB_SEARCH_DISABLED=1` opts out) providers, merge+dedupe+rank, cached; sensitive queries need approval |
 | `web_fetch` | Fetch one http(s) URL as readable text; size cap + truncation marker, redirect limit, private/loopback hosts refused at dial time; always asks on the `web_network` tier |
-| `retrieval` | Lexical(+vector) search over an on-disk index of project docs and memory |
+| `retrieval` | Lexical(+vector) search over an on-disk index of project docs (`.md`, `.txt`) and memory; registered only when `tools.core` or the allowlist names it |
 | `memory` / `recall` | CRUD + search over persistent memory records (no approval by design) |
 | `recall_archive` | Search/restore *forgotten* memory; always approval-gated |
 | `session_search` | Search / list / load prior session transcripts |

@@ -135,10 +135,11 @@ func TestManagedBatchUsesTargetCapabilities(t *testing.T) {
 		ordered bool
 	}{
 		{`{"action":"run","name":"apply_patch","arguments":{}}`, true},
-		{`{"action":"run","name":"code_interpreter","arguments":{}}`, false},
+		{`{"action":"run","name":"code_interpreter","arguments":{}}`, true},
+		{`{"action":"run","name":"load_skill","arguments":{}}`, false},
 		{`{"action":"enable","names":["code_interpreter"]}`, true},
 	} {
-		calls := []inference.ToolCall{{Name: "tools", Arguments: tc.args}, {Name: "shell", Arguments: `{}`}}
+		calls := []inference.ToolCall{{Name: "tools", Arguments: tc.args}, {Name: "shell", Arguments: `{"command":"ls"}`}}
 		if p.batchNeedsOrder(calls) != tc.ordered {
 			t.Fatalf("ordering %s", tc.args)
 		}

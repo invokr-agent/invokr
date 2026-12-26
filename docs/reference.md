@@ -25,7 +25,7 @@ invokr exec --last "prompt"  # continue the most recent session (or --resume <id
 invokr sessions              # history view; search/show/rm to drill in, --json to script it
 invokr acp                   # run the agent as an ACP agent over stdio (editor or agent-relay)
 invokr jobs                  # scheduled-job store: add/list/rm/purge/run (add takes --allow <tier>)
-invokr index                 # build the retrieval tool's workspace index; `index status` reports it
+invokr index                 # build the optional retrieval tool's index of .md/.txt files; `index status` reports it
 invokr doctor                # diagnose provider, model, sandbox, interpreters, MCP
 invokr provider              # list/install verified model-provider binaries; set-key stores credentials
 invokr config                # print effective config (secrets redacted); profiles/use switch profiles
@@ -136,10 +136,14 @@ Every other setting is advanced: [all of them, with defaults](advanced-settings.
 
 `tools.allowlist` cuts tool-selection dilution, which small models are sensitive
 to: every tool stays registered, but only the named ones are offered, each with
-its full schema. Unset offers every tool, but only the core set (`shell`,
-`read`, `edit`, `file_search`, `git_read`, `tool_search`, `todo`) ships its
-full schema each turn; the rest is listed by name and loads on `tool_search` or
-its first call. `tools.core` (`INVOKR_CORE_TOOLS`) adds tools to that core set.
+its full schema. Unset offers every tool, but only the core set (`shell`, `read`,
+`edit`, `apply_patch`, `file_search`, `git_read`, `git_write`, `tools`, `todo`)
+ships its full schema each turn; the rest is listed by name and switched on
+through `tools` or by its first call, with the same approvals. A tool you switch
+off in `/tools` stays off for the model. `tools.core` (`INVOKR_CORE_TOOLS`) adds
+tools to the core set, where they cannot be switched off. `retrieval`, the search
+over `.md`/`.txt` files and memory, does not cover code and is there only when
+one of the two names it.
 
 Runtime config is centralized in `config.AppConfig`.
 

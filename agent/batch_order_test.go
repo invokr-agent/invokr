@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/invokr-agent/invokr/capability/syntax"
 	"github.com/invokr-agent/invokr/platform/events"
@@ -53,7 +54,7 @@ func TestNativeBatchWithWritesRunsInOrderAndSkipsAfterFailure(t *testing.T) {
 	}
 }
 
-func TestNativeBatchWithoutPlainEditStaysParallel(t *testing.T) {
+func TestNativeBatchOrderFollowsWhatTheCallsWrite(t *testing.T) {
 	caller := &tools.Caller{}
 	caller.RegisterNative(core.ToolSpec{Name: "read_file", Metadata: core.ToolMetadata{AlwaysVisible: true, Capabilities: core.ToolCapabilities{ReadsWorkspace: true}}}, func(context.Context, *core.ToolCall) (string, error) {
 		return "ok", nil
@@ -65,12 +66,43 @@ func TestNativeBatchWithoutPlainEditStaysParallel(t *testing.T) {
 	if p.batchNeedsOrder([]inference.ToolCall{{ID: "1", Name: "read_file"}, {ID: "2", Name: "read_file"}}) {
 		t.Fatal("two read_file calls are a read-only batch")
 	}
-	// Two commands are independent: serializing them would also serialize
-	// their approvals, which the batch approval queue exists to avoid.
-	if p.batchNeedsOrder([]inference.ToolCall{{ID: "1", Name: "shell"}, {ID: "2", Name: "shell"}}) {
-		t.Fatal("two shell calls must stay parallel")
+	line := func(command string) inference.ToolCall {
+		return inference.ToolCall{Name: "shell", Arguments: `{"command":"` + command + `"}`}
+	}
+	if p.batchNeedsOrder([]inference.ToolCall{line("ls -la"), line("cat a.go | head -5"), {Name: "read_file"}}) {
+		t.Fatal("read-only lines must stay parallel")
+	}
+	for _, write := range []string{"mkdir -p out", "ls > out.txt", "go run .", "not a (valid line"} {
+		if !p.batchNeedsOrder([]inference.ToolCall{line(write), line("ls")}) {
+			t.Fatalf("%q must keep the order of its batch", write)
+		}
 	}
 	if p.batchNeedsOrder([]inference.ToolCall{{ID: "1", Name: "read_file"}, {ID: "2", Name: "unknown_tool"}}) {
 		t.Fatal("an unknown tool fails on its own; it must not serialize the batch")
+	}
+}
+
+// Commands run in the order of the reply, and one that fails does not skip the
+// next: they are not known to build on each other.
+func TestNativeWriteCommandsRunInOrderPastAFailure(t *testing.T) {
+	var order []string
+	caller := &tools.Caller{}
+	caller.RegisterNative(core.ToolSpec{Name: "shell", Metadata: core.ToolMetadata{Capabilities: core.ToolCapabilities{WritesWorkspace: true, ExecutesCode: true}}}, func(_ context.Context, call *core.ToolCall) (string, error) {
+		if strings.Contains(string(call.Arguments), "mkdir") {
+			time.Sleep(20 * time.Millisecond)
+		}
+		order = append(order, string(call.Arguments))
+		return "", errors.New("failed")
+	})
+	p := &TurnProcessor{events: events.NewOrderedDispatcher(zap.NewNop()), sessionID: "s1", syntax: syntax.NewTaggedJSONSyntax(), tools: caller, logger: zap.NewNop()}
+	calls := []inference.ToolCall{
+		{ID: "1", Name: "shell", Arguments: `{"command":"mkdir out"}`},
+		{ID: "2", Name: "shell", Arguments: `{"command":"touch out/a"}`},
+	}
+	if _, _, err := p.nativeToolCall(context.Background(), 1, nil, "", completionOutput{toolCalls: calls}); err != nil {
+		t.Fatal(err)
+	}
+	if len(order) != 2 || order[0] != calls[0].Arguments {
+		t.Fatalf("ran %v", order)
 	}
 }

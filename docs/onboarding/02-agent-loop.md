@@ -118,5 +118,7 @@ For providers without native tool calling (`agent.native_tool_calling=false`):
   session already has history.
 - Both the runner and the gateway assume `messages[0]` is the system message
   and `messages[1]` the first user message; compaction preserves that shape.
+- A reply with any call that may write runs its calls in order; only replies of
+  reads (read-only shell lines included) run in parallel.
 - Parallel native calls: results are written to distinct slice indices —
   don't add shared mutable state to `processNativeCall` without a lock.

@@ -295,7 +295,7 @@ func TestRetrievalLazyLargeWorkspaceRequiresExplicitIndexAndReturnsStale(t *test
 		mustWriteFile(t, filepath.Join(root, fmt.Sprintf("docs/%03d.txt", i)), fmt.Sprintf("needle-%03d\n", i))
 	}
 	mem := &fakeMemory{}
-	app := config.AppConfig{Toolbox: config.ToolboxConfig{Dir: t.TempDir()}, Workspace: config.WorkspaceConfig{Root: root}}
+	app := config.AppConfig{Tools: config.ToolsConfig{Core: []string{retrieval.ToolName}}, Toolbox: config.ToolboxConfig{Dir: t.TempDir()}, Workspace: config.WorkspaceConfig{Root: root}}
 	caller := tools.NewCaller(core.CallerDeps{App: app, Memory: mem})
 	_, err := caller.HandleCall(context.Background(), &core.ToolCall{
 		Name:      retrieval.ToolName,
@@ -612,6 +612,7 @@ func newRetrievalCaller(t *testing.T, root string, manager *fakeMemory, dispatch
 func newRetrievalCallerWithApprover(t *testing.T, root string, manager *fakeMemory, dispatcher events.Dispatcher, approver approval.Approver) *tools.Caller {
 	t.Helper()
 	app := config.AppConfig{
+		Tools:     config.ToolsConfig{Core: []string{retrieval.ToolName}},
 		Toolbox:   config.ToolboxConfig{Dir: t.TempDir()},
 		Workspace: config.WorkspaceConfig{Root: root},
 	}

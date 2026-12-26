@@ -12,17 +12,17 @@ import (
 	"github.com/invokr-agent/invokr/support/testutil/providertest"
 )
 
-// twoShellStep returns a single assistant response that issues two shell tool
-// calls at once. Each needs write approval, so both land in the batch approval
-// queue concurrently (the runner fans parallel calls out to one goroutine each).
-func twoShellStep() providertest.CompletionStep {
-	call := func(id, echo string) providertest.CompletionToolCall {
+// twoFetchStep returns a single assistant response that issues two fetches at
+// once. Each needs an approval and neither writes, so both land in the batch
+// approval queue concurrently; calls that write run, and ask, one by one.
+func twoFetchStep() providertest.CompletionStep {
+	call := func(id, host string) providertest.CompletionToolCall {
 		return providertest.CompletionToolCall{
 			ID:   id,
 			Type: "function",
 			Function: providertest.CompletionToolFunction{
-				Name:      "shell",
-				Arguments: map[string]any{"command": "sh", "args": []string{"-c", "echo " + echo}},
+				Name:      "web_fetch",
+				Arguments: map[string]any{"url": "http://" + host + ".invalid/"},
 			},
 		}
 	}
@@ -35,22 +35,22 @@ func twoShellStep() providertest.CompletionStep {
 var queuePending = regexp.MustCompile(`APPROVAL\s+\d+ of 2|approval queue \(2 pending\)`)
 
 // TestApprovalQueueApproveAll drives the TUI until two approvals are queued,
-// presses A (yes to all), and confirms both calls ran and the turn completed.
+// presses A (yes to all), and confirms the turn completed.
 func TestApprovalQueueApproveAll(t *testing.T) {
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("BLOCKED: tmux not installed")
 	}
 	provider := providertest.NewScripted(t,
-		twoShellStep(),
+		twoFetchStep(),
 		providertest.ReplyStep("both approved and done"),
 	)
 	defer provider.Close()
 	home := newHome(t, provider.URL())
-	rewriteConfig(t, &home, func(app *config.AppConfig) { app.Shell.AllowedCommands = []string{"sh"} })
+	rewriteConfig(t, &home, func(app *config.AppConfig) { app.Tools.Core = []string{"web_fetch"} })
 	s := newTUITmux(t, home, provider.URL())
 
 	s.waitFor(regexp.MustCompile(`agent started`), 10*time.Second)
-	s.submit("run two commands")
+	s.submit("fetch two pages")
 	s.waitFor(queuePending, 5*time.Second)
 
 	s.decide("Y") // yes to all
@@ -68,16 +68,16 @@ func TestApprovalQueueDenyAll(t *testing.T) {
 		t.Skip("BLOCKED: tmux not installed")
 	}
 	provider := providertest.NewScripted(t,
-		twoShellStep(),
+		twoFetchStep(),
 		providertest.ReplyStep("both denied and done"),
 	)
 	defer provider.Close()
 	home := newHome(t, provider.URL())
-	rewriteConfig(t, &home, func(app *config.AppConfig) { app.Shell.AllowedCommands = []string{"sh"} })
+	rewriteConfig(t, &home, func(app *config.AppConfig) { app.Tools.Core = []string{"web_fetch"} })
 	s := newTUITmux(t, home, provider.URL())
 
 	s.waitFor(regexp.MustCompile(`agent started`), 10*time.Second)
-	s.submit("run two commands")
+	s.submit("fetch two pages")
 	s.waitFor(queuePending, 5*time.Second)
 
 	s.decide("N") // no to all
