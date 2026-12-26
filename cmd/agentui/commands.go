@@ -322,7 +322,7 @@ func (m *model) setReads(args []string) {
 		m.commandMessage("usage: /reads [workspace|ask]")
 		return
 	}
-	m.commandMessage("reads outside the workspace: " + readsState(m.policy) + " (this session only)")
+	m.commandMessage("reads outside the workspace: " + map[bool]string{false: "refused", true: "asked each time"}[m.policy.OutsideReads()] + " (this session only)")
 }
 
 func readsState(p *approval.Policy) string {

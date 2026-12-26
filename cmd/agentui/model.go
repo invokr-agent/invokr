@@ -751,8 +751,11 @@ func derivedPattern(req approval.Request) (string, error) {
 // decideAll answers the requests that were in the panel, not one that is queued
 // but was never drawn.
 func (m *model) decideAll(drawn []string, approved bool) (tea.Model, tea.Cmd) {
-	n := len(drawn)
-	decision, text := decisionOf(approved, fmt.Sprintf("approved all %d pending requests", n), fmt.Sprintf("denied all %d pending requests", n))
+	what := fmt.Sprintf("all %d pending requests", len(drawn))
+	if len(drawn) == 1 {
+		what = "the pending request"
+	}
+	decision, text := decisionOf(approved, "approved "+what, "denied "+what)
 	for _, id := range drawn {
 		m.approvalQueue.Decide(id, decision)
 	}
