@@ -12,7 +12,8 @@ import (
 // captured. It owns the plumbing the tools/system call sites used to repeat:
 // the timeout context, the exec.Cmd construction, and the Dir/Env wiring.
 // Env follows exec.Cmd: nil inherits the host environment, non-nil (even
-// empty) replaces it. Zero Timeout means bounded only by ctx.
+// empty) replaces it. Zero Timeout means bounded only by ctx. The timeout
+// starts after Build, which may wait for a person to approve.
 type ProcessSpec struct {
 	Name, Dir   string
 	Args, Env   []string
@@ -30,11 +31,8 @@ type ProcessSpec struct {
 // exit classification. The returned error is the raw cmd.Run() error —
 // callers keep their own ToolError and audit shaping.
 func RunProcess(ctx context.Context, spec ProcessSpec) (res RunResult, err error) {
-	if spec.Timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, spec.Timeout)
-		defer cancel()
-	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 	cmd := exec.CommandContext(ctx, spec.Name, spec.Args...)
 	if spec.Build != nil {
 		built, cleanup, buildErr := spec.Build(ctx)
@@ -55,7 +53,13 @@ func RunProcess(ctx context.Context, spec ProcessSpec) (res RunResult, err error
 	cmd.Dir = spec.Dir
 	cmd.Env = spec.Env
 	ConfigureProcessGroup(cmd)
+	if spec.Timeout > 0 {
+		defer time.AfterFunc(spec.Timeout, func() { cancel(context.DeadlineExceeded) }).Stop()
+	}
 	res, err = RunCollect(ctx, cmd, spec.OutputLimit)
+	if res.TimedOut && errors.Is(err, context.Canceled) {
+		err = context.DeadlineExceeded
+	}
 	if ctx.Err() != nil {
 		awaitGroupGone(cmd)
 	}
@@ -89,7 +93,7 @@ func RunCollect(ctx context.Context, cmd *exec.Cmd, limit int, stderrTee ...io.W
 	cmd.Stdout, cmd.Stderr = w.Stdout(), io.MultiWriter(append([]io.Writer{w.Stderr()}, stderrTee...)...)
 
 	err := cmd.Run()
-	res := RunResult{Stdout: w.StdoutString(), Stderr: w.StderrString(), TimedOut: errors.Is(ctx.Err(), context.DeadlineExceeded), Truncated: w.Truncated()}
+	res := RunResult{Stdout: w.StdoutString(), Stderr: w.StderrString(), TimedOut: errors.Is(context.Cause(ctx), context.DeadlineExceeded), Truncated: w.Truncated()}
 	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 		res.ExitCode = exitErr.ExitCode()
 	} else if err != nil && res.TimedOut {

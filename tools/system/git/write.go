@@ -14,8 +14,9 @@ import (
 type writeArgs struct {
 	argv           []string
 	push           *pushPlan
+	commit         *commitPlan
 	Op             string   `json:"op" enum:"add,commit,branch_create,checkout,stash,push" desc:"Write operation to run."`
-	Paths          []string `json:"paths,omitempty" desc:"add: paths to stage."`
+	Paths          []string `json:"paths,omitempty" desc:"add: paths to stage. commit: paths to stage first, asked about once together with the commit."`
 	Message        string   `json:"message,omitempty" desc:"commit: commit message; stash push: stash message."`
 	Name           string   `json:"name,omitempty" desc:"branch_create: new branch name; checkout: branch or commit to switch to."`
 	StashOp        string   `json:"stash_op,omitempty" enum:"push,pop" desc:"stash: push (default) or pop."`
@@ -24,13 +25,13 @@ type writeArgs struct {
 	NoVerify       bool     `json:"no_verify,omitempty" desc:"push: skip the pre-push hook."`
 }
 
-const writeDescription = "Modify git: add stages paths; commit records staged changes; branch_create creates a branch; checkout switches branch/commit; stash pushes/pops; push sends the current branch to its remote with the user's git credentials. Requires approval. For pull, rebase, reset or other operations, use shell."
+const writeDescription = "Modify git: add stages paths; commit records staged changes, and with paths stages those first in the same step (prefer this to a separate add); branch_create creates a branch; checkout switches branch/commit; stash pushes/pops; push sends the current branch to its remote with the user's git credentials. Requires approval. For pull, rebase, reset or other operations, use shell."
 
 func registerWriteTool(c core.NativeRegistrar, deps core.CallerDeps, root string) {
 	core.Register(c, core.Tool[writeArgs]{
 		Spec: core.ToolSpec{
 			Name: writeToolName, Description: writeDescription,
-			Example:    `{"name":"git_write","arguments":{"op":"commit","message":"fix: handle nil ref"}}`,
+			Example:    `{"name":"git_write","arguments":{"op":"commit","paths":["src/app.py"],"message":"fix: handle nil ref"}}`,
 			Parameters: core.SchemaFor[writeArgs](),
 			Metadata:   core.WriteWorkspaceAskMetadata("system", core.ToolCapabilities{ReadsWorkspace: true, WritesWorkspace: true}),
 		},
@@ -43,12 +44,17 @@ func registerWriteTool(c core.NativeRegistrar, deps core.CallerDeps, root string
 				}
 				return args, err
 			}
-			args.argv, err = writeArgv(args)
+			if args.argv, err = writeArgv(args); err == nil && args.Op == "commit" {
+				args.commit, err = prepareCommit(ctx, root, args)
+			}
 			return args, err
 		},
 		Approve: func(_ context.Context, args writeArgs) core.ApprovalDecision {
 			if args.push != nil {
 				return core.Ask(args.push.request(root))
+			}
+			if args.commit != nil {
+				return core.Ask(args.commit.request(root))
 			}
 			display := "git " + strings.Join(args.argv, " ")
 			return core.Ask(approval.Request{
@@ -63,6 +69,12 @@ func registerWriteTool(c core.NativeRegistrar, deps core.CallerDeps, root string
 			run := gitTextEnv
 			if args.push != nil {
 				run = hostGit
+			}
+			if args.commit != nil {
+				ctx = approval.WithPreview(ctx, args.commit.preview())
+				if err := args.commit.stage(ctx, root); err != nil {
+					return flagged(writeToolName, err)
+				}
 			}
 			out, err := run(ctx, root, commitIdentityEnv(ctx, args.Op, root), args.argv...)
 			if err != nil {

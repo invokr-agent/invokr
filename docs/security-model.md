@@ -515,6 +515,11 @@ grants file state.
 
 ## Git push
 
+`git_write` with `op: commit` lists every file of the commit in its question. With
+`paths` it stages them first, under the same question; an `add` directly before a
+`commit` in one reply is joined to it. It refuses to commit when the files changed
+while the question was open. A standing denial of either command also covers both together.
+
 `git_write` with `op: push` is the only way the agent pushes. The shell sandbox
 mounts neither `~/.ssh` nor the user's ssh-agent socket (with a stored git
 identity, git gets a separate agent that only signs git objects), so a sandboxed shell

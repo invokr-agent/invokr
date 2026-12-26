@@ -96,3 +96,20 @@ func TestRunCollectTimeout(t *testing.T) {
 		t.Fatalf("expected non-zero ExitCode, got 0")
 	}
 }
+
+// Building a command can mean waiting for a person; that is not run time.
+func TestRunProcessTimeoutStartsAfterBuild(t *testing.T) {
+	spec := ProcessSpec{Timeout: 300 * time.Millisecond, OutputLimit: 1024, Build: func(ctx context.Context) (*exec.Cmd, func() error, error) {
+		time.Sleep(400 * time.Millisecond)
+		return exec.CommandContext(ctx, "/bin/sh", "-c", "echo done"), nil, ctx.Err()
+	}}
+	if res, err := RunProcess(context.Background(), spec); err != nil || res.TimedOut || strings.TrimSpace(res.Stdout) != "done" {
+		t.Fatalf("res = %+v, err = %v", res, err)
+	}
+	spec.Build = func(ctx context.Context) (*exec.Cmd, func() error, error) {
+		return exec.CommandContext(ctx, "/bin/sh", "-c", "sleep 5"), nil, nil
+	}
+	if res, err := RunProcess(context.Background(), spec); err == nil || !res.TimedOut {
+		t.Fatalf("a slow run must still time out: %+v, %v", res, err)
+	}
+}

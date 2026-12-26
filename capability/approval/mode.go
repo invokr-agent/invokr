@@ -263,6 +263,18 @@ func CallRequest(ctx context.Context) Request {
 	return Request{}
 }
 
+// WithPreview sets what a question raised while the call runs shows, see
+// Request.Preview.
+func WithPreview(ctx context.Context, preview string) context.Context {
+	s, ok := ctx.Value(callKey{}).(*callState)
+	if !ok {
+		return ctx
+	}
+	shown := *s
+	shown.request.Preview = preview
+	return context.WithValue(ctx, callKey{}, &shown)
+}
+
 // RulesPath lets execution owners seal the actual store, including custom locations.
 func RulesPath(ctx context.Context) string {
 	s, ok := ctx.Value(callKey{}).(*callState)

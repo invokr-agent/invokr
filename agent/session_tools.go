@@ -178,11 +178,16 @@ func (p *TurnProcessor) nativeToolCall(ctx context.Context, turn int, messages [
 	p.dispatchReasoning(ctx, turn, completion.reasoning)
 	messages = append(messages, assistant)
 
+	calls, folded := foldCommits(completion.toolCalls)
 	run := p.runCallsParallel
-	if p.batchNeedsOrder(completion.toolCalls) {
+	if p.batchNeedsOrder(calls) {
 		run = p.runCallsInOrder
 	}
-	results := run(ctx, turn, completion.toolCalls)
+	results := run(ctx, turn, calls)
+	for _, at := range folded { // ascending, so each index is its place in the reply
+		note := "staged as part of the commit that follows, see its result"
+		results = slices.Insert(results, at, nativeCallResult{message: p.codec.NativeToolResultMessage(completion.toolCalls[at].ID, note)})
+	}
 
 	outcomes, sigs := make([]turnpkg.ToolOutcome, 0, len(results)), make([]toolCallSignature, 0, len(results))
 	for _, res := range results {
@@ -195,6 +200,39 @@ func (p *TurnProcessor) nativeToolCall(ctx context.Context, turn int, messages [
 		}
 	}
 	return turnResult{done: false, usage: completion.usage, outcomes: outcomes, toolCallCount: len(sigs), calls: sigs}, messages, nil
+}
+
+// foldCommits joins a git_write add with the commit right after it into one
+// commit call that stages the paths, so the user is asked once and sees both.
+// It returns the calls to run and the places of the adds left out.
+func foldCommits(calls []inference.ToolCall) (out []inference.ToolCall, folded []int) {
+	for i := 0; i < len(calls); i++ {
+		if i+1 < len(calls) {
+			if commit, ok := foldCommit(calls[i], calls[i+1]); ok {
+				out, folded = append(out, commit), append(folded, i)
+				i++
+				continue
+			}
+		}
+		out = append(out, calls[i])
+	}
+	return out, folded
+}
+
+func foldCommit(add, commit inference.ToolCall) (inference.ToolCall, bool) {
+	var first, second map[string]any
+	if add.Name != "git_write" || commit.Name != "git_write" ||
+		json.Unmarshal([]byte(add.Arguments), &first) != nil || json.Unmarshal([]byte(commit.Arguments), &second) != nil {
+		return commit, false
+	}
+	paths, _ := first["paths"].([]any)
+	if first["op"] != "add" || second["op"] != "commit" || second["paths"] != nil || len(paths) == 0 {
+		return commit, false
+	}
+	second["paths"] = paths
+	merged, err := json.Marshal(second)
+	commit.Arguments = string(merged)
+	return commit, err == nil
 }
 
 func (p *TurnProcessor) runCallsParallel(ctx context.Context, turn int, calls []inference.ToolCall) []nativeCallResult {
