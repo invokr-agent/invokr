@@ -11,11 +11,15 @@
 
 Chips, selection, diff backgrounds and logo steps are mixed from those colors.
 
-## Catppuccin license
+## License of the borrowed colors
+
+All three sources use the MIT license. gruvbox names it in its README and has no
+copyright line of its own.
 
 ```text
 MIT License
 
+Copyright (c) 2018 GitHub Inc. (Primer)
 Copyright (c) 2021 Catppuccin
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
