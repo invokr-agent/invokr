@@ -5,9 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/invokr-agent/invokr/capability/approval"
 	"github.com/invokr-agent/invokr/clients"
@@ -147,6 +149,12 @@ type historySavedMsg struct {
 
 type toolEventsReadyMsg struct{}
 
+// The prompt after a paste is bounded: every key redraws all of it.
+const (
+	maxDraftLines = 2000
+	maxDraftChars = 100_000
+)
+
 // relayChangedMsg repaints the header after agent-relay starts or stops; any
 // message repaints, so update needs no case for it.
 type relayChangedMsg struct{}
@@ -160,7 +168,7 @@ func newModelWithCommands(ctx context.Context, session turn.Session, commands Co
 	input.DynamicHeight = true
 	input.MinHeight = 1
 	input.MaxHeight = 6
-	input.MaxContentHeight = 100
+	input.MaxContentHeight = math.MaxInt // at its limit the textarea drops the end of a paste without a word
 	input.KeyMap.InsertNewline = keys.Newline
 	input.SetWidth(96)
 	input.Focus()
@@ -272,6 +280,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if updated, cmd, ok := m.updateImageMsg(msg); ok {
 		return updated, cmd
 	}
+	if paste, ok := msg.(tea.PasteMsg); ok && m.refuseLongPaste(paste) {
+		return m, nil
+	}
 	if note, ok := msg.(shareNoteMsg); ok {
 		m.chatLog.Append(message{role: "error", text: note.text})
 		return m, nil
@@ -341,6 +352,18 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
 	return m, cmd
+}
+
+// refuseLongPaste keeps a paste the prompt has no room for out of it as a whole:
+// a cut one looks complete.
+func (m *model) refuseLongPaste(paste tea.PasteMsg) bool {
+	lines := m.input.LineCount() + strings.Count(paste.Content, "\n") + strings.Count(paste.Content, "\r") - strings.Count(paste.Content, "\r\n")
+	chars := m.input.Length() + utf8.RuneCountInString(paste.Content)
+	if lines <= maxDraftLines && chars <= maxDraftChars {
+		return false
+	}
+	m.commandMessage(fmt.Sprintf("not pasted: the prompt would have %d lines and %d characters, and it takes %d and %d. Save the text to a file and name it with @", lines, chars, maxDraftLines, maxDraftChars))
+	return true
 }
 
 func (m *model) updateBackgroundColor(msg tea.BackgroundColorMsg) (tea.Model, tea.Cmd) {

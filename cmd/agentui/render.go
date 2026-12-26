@@ -849,18 +849,12 @@ func sectionRule(label string, width int) string {
 
 // cursorDisplayRow reports the wrapped row the cursor sits on. The textarea
 // indexes prompt rows by display line while Line() counts logical lines, so a
-// soft-wrapped draft makes the two disagree; walking the cursor up on a copy
-// borrows the textarea's own wrap logic rather than re-deriving it.
+// soft-wrapped draft makes the two disagree. The real cursor's position has the
+// row, and only a focused textarea without a virtual cursor gives it; ta is a
+// copy, and its prompt is replaced because the caller is the prompt function.
 func cursorDisplayRow(ta textarea.Model) int {
-	// The rows above the cursor inside its own line come straight from
-	// LineInfo; stepping up through them would rehash that whole line once per
-	// row, which is what made a long one-line draft slow to type into. Only the
-	// earlier lines are walked.
-	rows := ta.LineInfo().RowOffset
-	ta.CursorStart()
-	for ta.Line() > 0 || ta.LineInfo().RowOffset > 0 {
-		ta.CursorUp()
-		rows++
-	}
-	return rows
+	ta.SetPromptFunc(0, func(textarea.PromptInfo) string { return "" })
+	ta.SetVirtualCursor(false)
+	ta.Focus()
+	return ta.Cursor().Y + ta.ScrollYOffset()
 }

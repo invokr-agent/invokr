@@ -46,3 +46,24 @@ func TestInputAreaRedrawsAfterTypingAndThemeChange(t *testing.T) {
 		t.Fatal("box was not redrawn after a theme change")
 	}
 }
+
+func TestLongPasteArrivesWholeOrNotAtAll(t *testing.T) {
+	m := newModel(context.Background(), &fakeSession{}, nil, nil, nil, false, nil, nil)
+	m.Update(tea.PasteMsg{Content: strings.Repeat("a log line\r\n", maxDraftLines)})
+	if got := m.input.Value(); got != "" || !strings.Contains(m.chatContent(), "would have 2001 lines") {
+		t.Fatalf("draft of %d bytes, chat: %q", len(got), m.chatContent())
+	}
+	m.Update(tea.PasteMsg{Content: strings.Repeat("a log line\n", 500) + "last line"})
+	if got := m.input.Value(); m.input.LineCount() != 501 || !strings.HasSuffix(got, "\nlast line") {
+		t.Fatalf("%d of 501 lines arrived", m.input.LineCount())
+	}
+	m.Update(tea.PasteMsg{Content: strings.Repeat("a log line\n", 1500)}) // too long only with the draft
+	if m.input.LineCount() != 501 || !strings.Contains(m.chatContent(), "would have 2001 lines and 22009 characters") {
+		t.Fatalf("draft of %d lines, chat: %q", m.input.LineCount(), m.chatContent())
+	}
+	m.input.Reset()
+	m.Update(tea.PasteMsg{Content: strings.Repeat("x", maxDraftChars+1)})
+	if m.input.Length() != 0 || !strings.Contains(m.chatContent(), "1 lines and 100001 characters") {
+		t.Fatalf("one long line: draft of %d characters, chat: %q", m.input.Length(), m.chatContent())
+	}
+}
