@@ -31,10 +31,23 @@ func RegisterManager(c core.NativeRegistrar, approver approval.Approver, execute
 
 	core.Register(c, core.Tool[Args]{
 		Spec:     core.ToolSpec{Name: "tools", Description: "List or search permitted tools. Enable an optional tool when it fits the task better than a shell workaround, then run it with {\"action\":\"run\",\"name\":...,\"arguments\":{...}}; disable unused tools, or create a persistent toolbox tool.", Parameters: schema, Metadata: core.ReadWorkspaceMetadata("system", core.ToolCapabilities{})},
+		Prepare:  namedTools,
 		Approve:  approveEnable,
 		Approver: approver,
 		Execute:  execute,
 	})
+}
+
+// namedTools takes a single name for a list of one, and refuses to ask about
+// switching nothing.
+func namedTools(_ context.Context, args Args) (Args, error) {
+	if args.Action != "enable" && args.Action != "disable" {
+		return args, nil
+	}
+	if args.Names = core.NormalizeStrings(append(args.Names, args.Name), false); len(args.Names) == 0 {
+		return args, fmt.Errorf(`names is required: tools {"action":%q,"names":["<tool>"]}`, args.Action)
+	}
+	return args, nil
 }
 
 // approveEnable asks in Manual before the model widens its own toolset; Auto

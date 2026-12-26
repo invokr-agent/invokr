@@ -156,3 +156,21 @@ func TestGitWritePushWarnsAboutWorkspaceHooks(t *testing.T) {
 		}
 	}
 }
+
+func TestGitWritePushShowsWhereAndWhat(t *testing.T) {
+	repo, bare := repoWithRemote(t)
+	gitIn(t, repo, "remote", "set-url", "origin", "https://example.invalid/fetch.git")
+	gitIn(t, repo, "remote", "set-url", "--push", "origin", bare)
+	for range 21 {
+		gitIn(t, repo, "commit", "--allow-empty", "-m", "small step")
+	}
+	a := &recordingApprover{}
+	_, _ = pushCall(t, repo, approval.Manual, a, `{"op":"push"}`)
+	preview := a.asked[0].Preview
+	if !strings.Contains(preview, "To: "+bare) || strings.Contains(preview, "fetch.git") {
+		t.Errorf("the prompt must name the URL that is pushed to: %q", preview)
+	}
+	if strings.Count(preview, "small step") != 20 || !strings.Contains(preview, "and 3 more") {
+		t.Errorf("the prompt must list the commits and count the rest: %q", preview)
+	}
+}

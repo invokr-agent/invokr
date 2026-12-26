@@ -525,16 +525,17 @@ func renderQueueItemLine(item approval.QueueItem, selected, expanded bool, detai
 	// A diff's own header names the file, so the subject would only repeat it;
 	// a content hash is for grants to match, and the summary shows the code;
 	// a patch's summary lists the same paths with what happens to each.
-	for _, line := range subjectPreview(req, subject, expanded, rows, width-4) {
+	for _, line := range subjectPreview(req, subject, expanded, rows, max(1, width-4)) {
 		if req.Diff != nil || isCodeHash(req.Tool, subject) || req.Tool == patchTool {
 			break
 		}
 		lines = append(lines, "    "+ui.Invokr.Text.Bold(true).Render(line))
 	}
 	if diff := approvalDiffLines(req, width); diff != nil && !expanded {
-		lines = append(lines, cappedDiffPreview(diff, rows, width)...)
+		lines = append(lines, cappedDiffPreview(diff, min(rows, approvalDetailHeight), width)...)
 	} else if !expanded {
 		lines = append(lines, approvalWhyLines(req, subject, rows, width)...)
+		lines = append(lines, approvalPreviewLines(req, rows, width)...)
 	}
 	if expanded {
 		lines = append(lines, approvalDetailPage(req, detailOffset, rows, width)...)
@@ -543,13 +544,50 @@ func renderQueueItemLine(item approval.QueueItem, selected, expanded bool, detai
 }
 
 // subjectPreview is the start of the command, shorter when the details below
-// repeat it and need the room. Two rows of it show in any window.
+// repeat it and need the room. Two rows of it show in any window. A cut one is
+// followed by the parts the policy asks about, unless the start shows them.
 func subjectPreview(req approval.Request, subject string, expanded bool, rows, width int) []string {
-	limit, more := approvalSubjectLines, "… (v for full)"
 	if expanded && strings.Contains(req.Details, subject) {
-		limit, more = 3, "…"
+		return elideSubject(subject, width, 3, "…")
 	}
-	return elideSubject(subject, max(1, width), max(3, min(rows, limit)), more)
+	limit := max(3, rows)
+	lines := elideSubject(subject, width, limit, cutMark)
+	if len(lines) == 0 || lines[len(lines)-1] != cutMark {
+		return lines
+	}
+	// A line break in a cause is drawn as ␊, see drawableRequest.
+	squeeze := func(s string) string { return strings.Join(strings.Fields(strings.ReplaceAll(s, "␊", "")), "") }
+	for head := len(lines) - 1; head > 0; head-- {
+		var causes []string
+		for _, cause := range req.Causes {
+			if !strings.Contains(squeeze(strings.Join(lines[:head], "")), squeeze(cause)) {
+				causes = append(causes, wrapLines("asks about: "+cause, width)...)
+			}
+		}
+		if head+1+len(causes) <= limit || head == 1 {
+			shown := append(slices.Clone(lines[:head]), cutMark)
+			return append(shown, causes[:min(len(causes), limit-head-1)]...)
+		}
+	}
+	return lines
+}
+
+// cutMark ends a text that goes on in the details.
+const cutMark = "… (v for full)"
+
+// approvalPreviewLines is what the call sends or records, cut to rows.
+func approvalPreviewLines(req approval.Request, rows, width int) []string {
+	if req.Preview == "" {
+		return nil
+	}
+	lines := wrapLines(req.Preview, max(1, width-4))
+	if limit := max(3, rows); len(lines) > limit {
+		lines = append(lines[:limit-1:limit-1], cutMark)
+	}
+	for i, line := range lines {
+		lines[i] = "    " + ui.Invokr.Text.Render(line)
+	}
+	return lines
 }
 
 const patchTool = "apply_patch"
@@ -570,7 +608,7 @@ func approvalWhyLines(req approval.Request, subject string, rows, width int) []s
 	}
 	lines := wrapLines(why, max(1, width-4))
 	if limit := max(2, min(rows, approvalDetailHeight)); req.Tool == constants.ShellToolName && len(lines) > limit {
-		lines = append(lines[:limit-1:limit-1], "… (v for full)")
+		lines = append(lines[:limit-1:limit-1], cutMark)
 	}
 	for i, line := range lines {
 		lines[i] = "    " + ui.Invokr.Muted.Render(line)
@@ -619,8 +657,12 @@ func hiddenFiles(files []string, width int) string {
 // details repeat it.
 func drawableRequest(req approval.Request) approval.Request {
 	req.Tool, req.Tier = strutil.OneLine(req.Tool), strutil.OneLine(req.Tier)
-	for _, field := range []*string{&req.Subject, &req.Summary, &req.Reason, &req.Details} {
+	for _, field := range []*string{&req.Subject, &req.Summary, &req.Reason, &req.Details, &req.Preview} {
 		*field = strutil.VisibleControls(*field)
+	}
+	req.Causes = slices.Clone(req.Causes)
+	for i, cause := range req.Causes {
+		req.Causes[i] = strutil.OneLine(cause)
 	}
 	repeated := append(slices.Clone(req.Paths), req.Reason)
 	if req.Tool != constants.ShellToolName {
@@ -692,8 +734,8 @@ func renderQueueNeighbour(req approval.Request, width int) string {
 	return "    " + ui.Invokr.Muted.Render(ansi.Truncate(line, max(1, width-4), "…"))
 }
 
-// approvalSubjectLines is how many lines of the command the collapsed row
-// spends before deferring to the details view.
+// approvalSubjectLines is how many files of a patch the collapsed row lists
+// before deferring to the details view.
 const approvalSubjectLines = 6
 
 // elideSubject breaks a command line at its pipeline boundaries so a long

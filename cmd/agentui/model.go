@@ -1304,6 +1304,9 @@ func (m *model) contextStatus(width int) string {
 func (m *model) approvalPanelView(items []approval.QueueItem) string {
 	p, room := &m.approvals, m.chatVisibleLines()-3 // the rows chatTail puts below the panel
 	p.rows = approvalDetailHeight
+	if !p.expanded {
+		p.rows = max(p.rows, room) // the command may use every free row
+	}
 	draw := func() (string, int) {
 		panel := renderApprovalQueuePanel(items, p.cursor, p.expanded, p.detailOffset, p.rows, m.keys, m.help, m.mainWidth())
 		return panel, lipgloss.Height(panel) - room

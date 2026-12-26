@@ -38,6 +38,8 @@ type policy struct {
 	tier      shellTier
 	// reasons name what forced the tier, for the approval card and the audit.
 	reasons []string
+	// causes are the parts of the line behind the reasons, highest tier first.
+	causes []string
 	// roots are the command names the line runs, in order, deduplicated.
 	roots []string
 	// sandboxExec marks a root that is not allowlisted but routed into the
@@ -82,8 +84,9 @@ func classifyLine(command string, allowed map[string]struct{}, allowedList []str
 	if err := w.walk(file); err != nil {
 		return policy{}, err
 	}
-	if brace {
+	if brace != "" {
 		w.demote(braceTier(w.pol.roots), "expands a brace list")
+		w.addCause(brace)
 	}
 	if len(w.pol.roots) == 0 && !w.sawBuiltin {
 		return policy{}, fmt.Errorf("command %q runs nothing", shellCommandLabel(command))
@@ -109,6 +112,10 @@ type policyWalker struct {
 	sawBuiltin bool
 	// ranks orders pol.reasons, see addReason.
 	ranks []int
+	// raised is the highest rank a reason of the current node had, 0 for none;
+	// causeRanks orders pol.causes.
+	raised     int
+	causeRanks []int
 	// stdinArgs marks the command xargs runs: stdin adds arguments to it.
 	// xargsFlags is the text of the options before that command.
 	stdinArgs  bool
@@ -129,7 +136,7 @@ func (w *policyWalker) demote(tier shellTier, reason string) {
 // addReason raises the tier and lists the reason by rank, highest first: the
 // card may cut the list, and must show what matters most.
 func (w *policyWalker) addReason(tier shellTier, rank int, reason string) {
-	w.pol.tier = maxTier(w.pol.tier, tier)
+	w.pol.tier, w.raised = maxTier(w.pol.tier, tier), max(w.raised, rank)
 	if slices.Contains(w.pol.reasons, reason) {
 		return
 	}
@@ -139,6 +146,22 @@ func (w *policyWalker) addReason(tier shellTier, rank int, reason string) {
 	}
 	w.ranks = slices.Insert(w.ranks, at, rank)
 	w.pol.reasons = slices.Insert(w.pol.reasons, at, reason)
+}
+
+// addCause records the part of the line behind the reasons just added. A part
+// of a listed one is not repeated.
+func (w *policyWalker) addCause(part string) {
+	at := len(w.causeRanks)
+	for i, rank := range w.causeRanks {
+		if rank >= w.raised && strings.Contains(w.pol.causes[i], part) {
+			return
+		}
+		if rank < w.raised {
+			at = min(at, i)
+		}
+	}
+	w.causeRanks = slices.Insert(w.causeRanks, at, w.raised)
+	w.pol.causes = slices.Insert(w.pol.causes, at, part)
 }
 
 // ask demotes the line to the write tier and tells the approver which part of
@@ -195,7 +218,10 @@ func (w *policyWalker) walk(file *syntax.File) error {
 		if walkErr != nil || n == nil {
 			return false
 		}
-		walkErr = w.visit(n)
+		w.raised = 0
+		if walkErr = w.visit(n); w.raised > 0 {
+			w.addCause(w.source(n))
+		}
 		return walkErr == nil
 	})
 	return walkErr
@@ -307,7 +333,7 @@ func (w *policyWalker) refuseNode(n syntax.Node) error {
 }
 
 // braceExpansion inspects the brace expansions in a line. It reports the first
-// word the policy cannot admit, and whether an admissible one was seen (the
+// word the policy cannot admit, and an admissible one if there is any (the
 // line is then demoted, so the approver sees it).
 //
 // A brace expansion naming workspace paths is the ordinary way to make a tree
@@ -328,17 +354,17 @@ func (w *policyWalker) refuseNode(n syntax.Node) error {
 // the model's `cat > f.py <<'EOF'` scripts are full of dict literals and
 // f-strings that would otherwise be refused as path expansions (round-6 bench,
 // 21 of 31 shell failures).
-func braceExpansion(file *syntax.File, wsp workspace.Policy) (string, bool) {
+func braceExpansion(file *syntax.File, wsp workspace.Policy) (refused, admitted string) {
 	scan := braceScan{wsp: wsp}
 	syntax.Walk(file, scan.visit)
 	return scan.refused, scan.admitted
 }
 
 // braceScan carries the state of one braceExpansion walk: the first word the
-// policy refuses, and whether an admissible expansion was seen.
+// policy refuses, and an admissible one.
 type braceScan struct {
 	refused  string
-	admitted bool
+	admitted string
 	wsp      workspace.Policy
 }
 
@@ -379,7 +405,9 @@ func (s *braceScan) word(word *syntax.Word) {
 			return
 		}
 	}
-	s.admitted = seen > 0
+	if seen > 0 {
+		s.admitted = src
+	}
 }
 
 // splitBraces splits a copy of word, and reports whether bash expands it.

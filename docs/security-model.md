@@ -523,7 +523,8 @@ host git, outside the sandbox, so the user's keys, agent, `known_hosts` and
 credential helpers work without ever entering the model's shell. It only ever
 sends the current branch to its own name (`HEAD:refs/heads/<branch>`), to a
 configured remote (the branch's upstream remote, else `origin`; never a URL).
-The approval shows the remote URL and the commits being pushed. An "always"
+The approval shows the URL that is pushed to and the commits (the first 20, and how
+many more), without opening the details. An "always"
 grant covers one remote and branch for 24 hours in this project; a `force_with_lease` push is
 never covered by a grant. Pre-push hooks run on the host unless `no_verify` is
 set, and the prompt warns when `core.hooksPath` points inside the workspace,

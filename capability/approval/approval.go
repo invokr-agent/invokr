@@ -50,6 +50,12 @@ type Request struct {
 	// instead of one derived from Subject. Empty on an Outside request means
 	// it can only be approved once.
 	GrantPattern string
+	// Causes are the parts of Subject that made the policy ask, the weightiest
+	// first. The prompt shows them also where Subject itself is cut.
+	Causes []string
+	// Preview is what the call will send or record (the target and commits of a
+	// push), for the prompt to show without opening the details.
+	Preview string
 	// Diff, when set, is the file change a write would make, for the prompt
 	// to show as a diff instead of the raw arguments.
 	Diff *FileDiff

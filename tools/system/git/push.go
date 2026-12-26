@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/invokr-agent/invokr/capability/approval"
@@ -45,11 +46,19 @@ func preparePush(ctx context.Context, root string, args writeArgs) (*pushPlan, e
 		return nil, fmt.Errorf("push: %q is not a configured remote (have: %s)", remote, cmp.Or(strings.Join(strings.Fields(remotes), ", "), "none"))
 	}
 	p := &pushPlan{remote: remote, branch: branch, force: args.ForceWithLease}
-	p.url, _ = gitProbe(ctx, root, "remote", "get-url", remote)
+	// --push --all: pushurl can differ from the fetch URL, and there can be several.
+	urls, _ := gitProbe(ctx, root, "remote", "get-url", "--push", "--all", remote)
+	p.url = strings.ReplaceAll(urls, "\n", ", ")
 	tracked := remote + "/" + branch
-	if p.commits, err = gitProbe(ctx, root, "log", "--oneline", "-20", tracked+"..HEAD"); err != nil {
-		p.commits, _ = gitProbe(ctx, root, "log", "--oneline", "-20", "HEAD")
+	commits := tracked + "..HEAD"
+	if p.commits, err = gitProbe(ctx, root, "log", "--oneline", "-20", commits); err != nil {
+		commits = "HEAD"
+		p.commits, _ = gitProbe(ctx, root, "log", "--oneline", "-20", commits)
 		p.commits = "(new branch on " + remote + ")\n" + p.commits
+	}
+	count, _ := gitProbe(ctx, root, "rev-list", "--count", commits)
+	if total, _ := strconv.Atoi(count); total > 20 {
+		p.commits += fmt.Sprintf("\n… and %d more", total-20)
 	}
 	p.argv = []string{"push"}
 	if p.force {
@@ -98,6 +107,7 @@ func (p *pushPlan) request(root string) approval.Request {
 		Tool: writeToolName, Tier: "publish", Reason: "git_write push publishes commits with your git credentials",
 		Writes: true, Network: true, Publishes: true,
 		Summary: "Run " + display, Subject: subject, GrantPattern: pattern, Details: details + p.hookNote,
+		Preview: "To: " + p.url + p.hookNote + "\nCommits:\n" + cmp.Or(p.commits, "(none)"),
 	}
 }
 

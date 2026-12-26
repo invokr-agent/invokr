@@ -74,8 +74,10 @@ type preparedShellCommand struct {
 	// directories are mounted.
 	command, cwd      string
 	commands, reasons []string
-	allowedCommands   []string
-	tier              shellTier
+	// causes are the parts of line behind the reasons.
+	causes          []string
+	allowedCommands []string
+	tier            shellTier
 	// workspaceRoot and roots are the sandbox's writable mounts;
 	// readonlyRoots are mounted read-only, so a write-tier line cannot touch
 	// a reference checkout it may still read.
@@ -249,7 +251,7 @@ func prepareShellCommand(call *core.ToolCall, cfg config.ShellConfig, workspace 
 	if len(pol.roots) > 0 {
 		command = pol.roots[0]
 	}
-	return preparedShellCommand{args: args, line: line, command: command, commands: pol.roots, allowedCommands: allowedList, tier: pol.tier, publishes: pol.publishes, reasons: pol.reasons, cwd: cwd, workspaceRoot: workspace.Root, roots: workspace.WritableRoots(), readonlyRoots: workspace.ReadOnlyRoots(), sandboxExec: pol.sandboxExec, scripts: pol.scripts, written: pol.written, allowNetwork: cfg.AllowNetworkCommands, timeoutMS: timeoutMS, maxOutputBytes: maxOutputBytes, isolateEnv: isolate, env: env, passthrough: cfg.EnvPassthrough}, nil
+	return preparedShellCommand{args: args, line: line, command: command, commands: pol.roots, allowedCommands: allowedList, tier: pol.tier, publishes: pol.publishes, reasons: pol.reasons, causes: pol.causes, cwd: cwd, workspaceRoot: workspace.Root, roots: workspace.WritableRoots(), readonlyRoots: workspace.ReadOnlyRoots(), sandboxExec: pol.sandboxExec, scripts: pol.scripts, written: pol.written, allowNetwork: cfg.AllowNetworkCommands, timeoutMS: timeoutMS, maxOutputBytes: maxOutputBytes, isolateEnv: isolate, env: env, passthrough: cfg.EnvPassthrough}, nil
 }
 
 // networkAllowed reports whether the sandbox shares the host network
@@ -576,7 +578,7 @@ func shellApprovalRequest(cfg config.ShellConfig, plan preparedShellCommand) (*a
 	// "Run <line>" only repeats the subject, so it is the fallback.
 	summary := strings.TrimSpace(plan.args.Intent)
 	summary = cmp.Or(summary, "Run "+plan.line)
-	return &approval.Request{Tool: constants.ShellToolName, Tier: string(plan.tier), Summary: summary, Subject: plan.line, Reason: reason, Details: fmt.Sprintf("Command: %s\nWorking directory: %s\nTimeout: %d ms\nMax output: %d bytes", plan.line, strutil.OneLine(plan.cwd), plan.timeoutMS, plan.maxOutputBytes) + scriptDetails(plan.scripts, plan.written, plan.cwd)}, nil
+	return &approval.Request{Tool: constants.ShellToolName, Tier: string(plan.tier), Summary: summary, Subject: plan.line, Causes: plan.causes, Reason: reason, Details: fmt.Sprintf("Command: %s\nWorking directory: %s\nTimeout: %d ms\nMax output: %d bytes", plan.line, strutil.OneLine(plan.cwd), plan.timeoutMS, plan.maxOutputBytes) + scriptDetails(plan.scripts, plan.written, plan.cwd)}, nil
 }
 
 // scriptDetails shows the approver what a script on the line runs: its
