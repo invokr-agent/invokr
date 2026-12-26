@@ -38,6 +38,7 @@ func NewAgentCmd(services ServicesProvider) *cobra.Command {
 				return err
 			}
 
+			agentui.SetTheme(runtimeServices.App.Memory.Dir, runtimeServices.App.UI)
 			id := resumeIDFromArgs(resumeID, args)
 			if last {
 				id = resumeLastSentinel

@@ -88,10 +88,14 @@ func (c LSPConfig) withEnv() LSPConfig {
 }
 
 type UIConfig struct {
+	// Theme names a shipped theme or a file in ~/.invokr/themes; empty is the
+	// default look. Colors changes single colors of that theme.
+	Theme  string            `json:"theme,omitempty" env:"INVOKR_THEME"`
+	Colors map[string]string `json:"colors,omitempty"`
 	// SyntaxTheme names the chroma stylesheet fenced code is highlighted with.
-	// Empty picks one to match the terminal background. The names are chroma's
-	// own; markdown.SyntaxThemes lists them, and an unknown one falls back to
-	// the default rather than failing.
+	// Empty picks one to match the theme. The names are chroma's own;
+	// markdown.SyntaxThemes lists them, and an unknown one falls back to the
+	// default rather than failing.
 	SyntaxTheme string `json:"syntax_theme,omitempty" env:"INVOKR_SYNTAX_THEME"`
 	// Notify is the TUI attention-signal mode: "off" (default), "bell", or
 	// "desktop" (bell + OSC 9 notification + window-title marker). The /notify

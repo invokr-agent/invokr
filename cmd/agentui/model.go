@@ -260,6 +260,7 @@ func (m *model) savePrefs() {
 	savePrefs(m.prefsPath, prefs{
 		HideHints:   m.hideHints,
 		SyntaxTheme: syntaxTheme,
+		Theme:       theme.picked,
 		MouseMode:   m.mouseMode.String(),
 		NotifyMode:  m.notify.mode.String(),
 	})
@@ -367,8 +368,8 @@ func (m *model) refuseLongPaste(paste tea.PasteMsg) bool {
 }
 
 func (m *model) updateBackgroundColor(msg tea.BackgroundColorMsg) (tea.Model, tea.Cmd) {
-	ui.Invokr = ui.NewTheme(msg.IsDark())
-	m.applyTheme()
+	setTerminalGround(msg)
+	m.showTheme(savedTheme())
 	return m, nil
 }
 
@@ -929,6 +930,7 @@ func (m *model) View() tea.View {
 	// showed pre-launch shell output and cropped older messages.
 	v := tea.NewView(content)
 	v.AltScreen = true
+	v.BackgroundColor, v.ForegroundColor = ui.Invokr.Background, ui.Invokr.Foreground
 	// Mouse tracking costs the terminal its own selection, so the drag is
 	// handled here instead (see mouse.go) and the View tab's Mouse: off hands it
 	// back.

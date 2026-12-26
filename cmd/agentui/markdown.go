@@ -102,17 +102,17 @@ func designStyle() func(*ansi.StyleConfig) {
 }
 
 // chromaTheme picks the syntax-highlighting palette for fenced code: the user's
-// choice if there is one, otherwise the closest match to the terminal's ground.
+// choice if there is one, then the theme's, then the closest match to the ground.
 // chroma ships stylesheets rather than taking colors, so neither is a mapping of
 // the palette. The names are chroma's own; markdown.SyntaxThemes lists them.
 func chromaTheme() string {
 	if syntaxTheme != "" {
 		return syntaxTheme
 	}
-	if ui.Hex(ui.Invokr.ChipBg) == ui.Hex(ui.NewTheme(true).ChipBg) {
-		return "tokyonight-night"
+	if ui.Invokr.Dark {
+		return cmp.Or(ui.Invokr.Syntax, "tokyonight-night")
 	}
-	return "tokyonight-day"
+	return cmp.Or(ui.Invokr.Syntax, "tokyonight-day")
 }
 
 // renderPartialMarkdown is the streaming path: settled blocks come through

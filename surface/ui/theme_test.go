@@ -2,10 +2,13 @@ package ui
 
 import (
 	"image/color"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"charm.land/lipgloss/v2"
 )
 
 func TestDefaultThemeKeepsItsColors(t *testing.T) {
@@ -21,6 +24,51 @@ func TestDefaultThemeKeepsItsColors(t *testing.T) {
 		}
 		if strings.Join(got, " ") != want || th.Background != nil || th.Foreground != nil || th.Dark != dark {
 			t.Fatalf("dark %v: background %v, colors\n%s\n%s", dark, th.Background, strings.Join(got, " "), want)
+		}
+	}
+}
+
+func contrast(a, b color.Color) float64 {
+	lum := func(c color.Color) float64 {
+		var sum float64
+		r, g, bl, _ := c.RGBA()
+		for i, v := range []uint32{r, g, bl} {
+			x := float64(v) / 0xffff
+			if x <= 0.04045 {
+				x /= 12.92
+			} else {
+				x = math.Pow((x+0.055)/1.055, 2.4)
+			}
+			sum += x * []float64{0.2126, 0.7152, 0.0722}[i]
+		}
+		return sum
+	}
+	x, y := lum(a), lum(b)
+	return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+}
+
+// Every text color of a shipped theme reads on everything it can sit on.
+func TestPresetContrast(t *testing.T) {
+	for _, name := range ThemeNames(t.TempDir()) {
+		if name == DefaultTheme {
+			continue
+		}
+		th, err := LoadTheme("", name, nil, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		file, _ := readTheme("", name)
+		for _, role := range strings.Fields("text thinking muted brand accent ok warn error notice") {
+			for _, bg := range []color.Color{th.Background, th.ChipBg, th.SelectedBg, th.DiffAddBg, th.DiffDelBg} {
+				if got := contrast(lipgloss.Color(file.Colors[role]), bg); got < 4.5 {
+					t.Errorf("%s: %s on %s is %.2f", name, role, Hex(bg), got)
+				}
+			}
+		}
+		for _, c := range append([]color.Color{th.Palette.FocusBorder}, th.Gradient...) {
+			if got := contrast(c, th.Background); got < 3 {
+				t.Errorf("%s: border or logo %s is %.2f", name, Hex(c), got)
+			}
 		}
 	}
 }

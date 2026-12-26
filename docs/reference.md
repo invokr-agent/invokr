@@ -133,11 +133,57 @@ At startup Invokr checks the configured model against the provider's
 `/model <id>` switches for the session. Set the default with `INVOKR_MODEL` or
 `provider.model` in config.
 
+## Themes
+
+| Theme | Look |
+| --- | --- |
+| `invokr` | the default: the terminal's own background, light or dark |
+| `black` | absolute black |
+| `light` | white |
+| `contrast` | high contrast; done is blue and failed is orange, not green and red |
+| `gruvbox` | warm and muted |
+| `catppuccin` | soft and dark (Mocha) |
+
+Set the default with `ui.theme` in config or `INVOKR_THEME`. `ui.colors` changes
+single colors of that theme, for example the background of the default look:
+
+```json
+{ "ui": { "colors": { "background": "#000000" } } }
+```
+
+Your own theme is a file `~/.invokr/themes/<name>.json`. It holds only names and
+`#rrggbb` colors, so it is safe to share:
+
+```json
+{
+  "syntax": "nord",
+  "colors": { "background": "#0b0f1a", "text": "#dfe6f5", "brand": "#7cc4ff" },
+  "light": { "brand": "#0969da" }
+}
+```
+
+- Every field is optional. What is left out comes from the default look, in its
+  light or dark variant to match the background.
+- Colors: `background`, `text`, `thinking`, `muted`, `border`, `brand`, `accent`,
+  `ok`, `warn`, `error`, `notice`, `chip` (the box behind a command),
+  `selection`, `diff_add`, `diff_del`, and `gradient_1` to `gradient_4`.
+- `light` holds colors that differ on a light background.
+- `syntax` names the stylesheet for code. A syntax theme you picked yourself wins.
+- The [shipped themes](../surface/ui/themes) are files of the same kind. A file
+  of yours with the same name replaces one.
+
+A mistake in a theme leaves the default look, and the chat says what is wrong.
+Themes need a terminal with 256 colors that reports its background color; other
+terminals keep the default look. `NO_COLOR` turns the background off.
+`invokr exec` and the listing commands always use the default look.
+If Invokr was killed and the shell keeps the theme's background, run
+`printf '\e]111\a'`.
+
 ## Syntax highlighting
 
 Fenced code in an answer is highlighted by chroma. The TUI's settings View tab
 lists the 64 stylesheets it ships under "Syntax theme" and applies the choice
-immediately; picking `auto` goes back to following the terminal background. The
+immediately; picking `auto` goes back to following the theme. The
 choice is remembered. There is no `/syntax` slash command: the theme is a
 permanent preference, so it is edited where the other permanent preferences are.
 
