@@ -114,7 +114,7 @@ func TestTmuxRejectsCWDOutsideWorkspace(t *testing.T) {
 	_, err := caller.HandleCall(context.Background(), &core.ToolCall{
 		Name: "tmux", Arguments: json.RawMessage(`{"action":"open","command":"cat","cwd":"` + outside + `"}`),
 	})
-	if err == nil || !strings.Contains(err.Error(), "outside allowed workspace roots") {
+	if err == nil || !strings.Contains(err.Error(), "outside the project") {
 		t.Fatalf("expected workspace rejection, got %v", err)
 	}
 }

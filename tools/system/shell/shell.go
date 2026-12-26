@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -305,8 +306,8 @@ func runPreparedShellCommand(dispatcher events.Dispatcher, ctx context.Context, 
 		if result.TimedOut {
 			code = "timeout"
 		}
-		if result.Hint == planModeHint {
-			return out, &core.ToolError{Code: code, Payload: out, Err: errors.New(planModeHint)}
+		if result.Hint == planModeHint || strings.Contains(result.Hint, outsideProject) {
+			return out, &core.ToolError{Code: code, Payload: out, Err: errors.New(result.Hint)}
 		}
 		return out, &core.ToolError{Code: code, Payload: out, Err: fmt.Errorf("%s exited %d", plan.command, result.ExitCode)}
 	}
@@ -373,6 +374,9 @@ func runLine(dispatcher events.Dispatcher, ctx context.Context, plan preparedShe
 	}
 	if res.ExitCode != 0 {
 		hint = strutil.FirstNonEmpty(hint, SigningHint(res.Stderr))
+		if spec.Build != nil {
+			hint = strutil.FirstNonEmpty(hint, outsideHint(res.Stderr, plan))
+		}
 	}
 	if res.TimedOut {
 		hint = timeoutHint(plan.timeoutMS)
@@ -386,6 +390,39 @@ func runLine(dispatcher events.Dispatcher, ctx context.Context, plan preparedShe
 // planModeHint names the mode behind a read-only sandbox, which otherwise
 // reads like a broken disk to the user and to the model.
 const planModeHint = "blocked by Plan mode: files are read-only until the user changes the mode (shift+tab)"
+
+const outsideProject = "is outside the project"
+
+// unreachablePath finds the path in "cat: /x/y: No such file or directory" and
+// its read-only sibling.
+var unreachablePath = regexp.MustCompile(`(?im)^(?:.*[\s'"‘])?((?:\.\.)?/[^\s'"’:]+)['"’]?:? .*(no such file or directory|read-only file system)`)
+
+// outsideHint names the reason behind an error about a path the sandbox does
+// not mount: it may well exist, and the raw error reads as if it did not.
+func outsideHint(stderr string, plan preparedShellCommand) string {
+	matches := unreachablePath.FindAllStringSubmatch(stderr, -1)
+	if len(matches) == 0 {
+		return ""
+	}
+	sb := sandboxPlan("", plan)
+	reachable := slices.Concat(sb.RW, plan.roots, plan.readonlyRoots, plan.grantedRO, []string{"/tmp", "/dev", "/proc"})
+	for _, match := range matches {
+		path, dirs := match[1], reachable
+		if !filepath.IsAbs(path) {
+			if strings.Contains(plan.line, "cd ") {
+				continue // relative to a folder this cannot tell
+			}
+			path = filepath.Join(plan.cwd, path)
+		}
+		if strings.EqualFold(match[2], "no such file or directory") {
+			dirs = slices.Concat(dirs, sb.RO)
+		}
+		if !slices.ContainsFunc(dirs, func(dir string) bool { _, inside := fsutil.RelInside(dir, path); return dir != "" && inside }) {
+			return fmt.Sprintf("%s %s (%s); shell commands cannot reach or change it", path, outsideProject, plan.workspaceRoot)
+		}
+	}
+	return ""
+}
 
 // timeoutHint must not nudge a blind retry with a longer timeout: a runaway
 // launcher re-run at 70 s instead of 30 s exhausted the host (2026-09-28).
@@ -615,7 +652,7 @@ func cwdError(err error, input, root string) error {
 	// /tmp: /tmp is writable from inside the line, but only the workspace is a
 	// legal cwd, and nothing said so (r9 U1/4).
 	if _, inside := fsutil.RelInside(root, filepath.Clean(input)); root != "" && filepath.IsAbs(input) && !inside {
-		return fmt.Errorf("cwd %q is outside the workspace (workspace root is %q), and cwd must name a directory inside it. /tmp is a writable scratch directory (shared with code_interpreter, kept between calls): reach it from inside the command line instead, leaving cwd in the workspace — `mkdir -p /tmp/scratch && cd /tmp/scratch && ...`", input, root)
+		return fmt.Errorf("cwd %q is outside the project (its root is %q), and cwd must name a directory inside it. /tmp is a writable scratch directory (shared with code_interpreter, kept between calls): reach it from inside the command line instead, leaving cwd in the workspace — `mkdir -p /tmp/scratch && cd /tmp/scratch && ...`", input, root)
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return err

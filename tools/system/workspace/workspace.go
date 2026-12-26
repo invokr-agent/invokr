@@ -178,7 +178,7 @@ type OutsideError struct {
 // The root is named: a model probing absolute paths was never told where it
 // actually was, and spent turns guessing.
 func (e *OutsideError) Error() string {
-	return fmt.Sprintf("path %q is outside allowed workspace roots (workspace root is %q); use a path relative to it", e.Path, e.Root)
+	return fmt.Sprintf("path %q is outside the project (its root is %q); use a path relative to it", e.Path, e.Root)
 }
 
 // rebaseOnRoot answers an absolute path that is outside every root but names

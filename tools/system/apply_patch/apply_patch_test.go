@@ -339,7 +339,7 @@ func TestApplyPatchRejectsPathTraversal(t *testing.T) {
 		Name:      "apply_patch",
 		Arguments: json.RawMessage(`{"patch":"*** Begin Patch\n*** Add File: ../escape.txt\n+nope\n*** End Patch"}`),
 	})
-	if err == nil || !strings.Contains(err.Error(), "outside allowed workspace roots") {
+	if err == nil || !strings.Contains(err.Error(), "outside the project") {
 		t.Fatalf("expected path traversal rejection, got %v", err)
 	}
 }
@@ -353,7 +353,7 @@ func TestApplyPatchRejectsAbsolutePathOutsideWorkspace(t *testing.T) {
 		Name:      "apply_patch",
 		Arguments: json.RawMessage(`{"patch":"*** Begin Patch\n*** Add File: ` + outside + `\n+nope\n*** End Patch"}`),
 	})
-	if err == nil || !strings.Contains(err.Error(), "outside allowed workspace roots") {
+	if err == nil || !strings.Contains(err.Error(), "outside the project") {
 		t.Fatalf("expected outside workspace rejection, got %v", err)
 	}
 }

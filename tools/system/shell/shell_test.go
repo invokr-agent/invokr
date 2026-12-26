@@ -200,7 +200,7 @@ func TestShellToolRejectsCWDOutsideWorkspace(t *testing.T) {
 		Name:      "shell",
 		Arguments: json.RawMessage(`{"command":"pwd","args":[],"cwd":"` + outside + `"}`),
 	})
-	if err == nil || !strings.Contains(err.Error(), "is outside the workspace") {
+	if err == nil || !strings.Contains(err.Error(), "is outside the project") {
 		t.Fatalf("expected cwd rejection, got %v", err)
 	}
 }

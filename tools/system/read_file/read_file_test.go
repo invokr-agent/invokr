@@ -44,7 +44,7 @@ func TestReadFileRejectsTraversalAndSymlinkEscape(t *testing.T) {
 	for _, path := range []string{"../../../../etc/passwd", "etc-link/passwd"} {
 		if _, err := runReadFile(context.Background(), path, readArgs{}, wsp); err == nil {
 			t.Fatalf("expected %q to be rejected", path)
-		} else if !strings.Contains(err.Error(), "outside allowed workspace roots") {
+		} else if !strings.Contains(err.Error(), "outside the project") {
 			t.Fatalf("unexpected error for %q: %v", path, err)
 		}
 	}

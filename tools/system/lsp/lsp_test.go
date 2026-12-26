@@ -319,7 +319,7 @@ func TestPathsOutsideTheWorkspaceAreRefused(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected a path outside the workspace to be refused")
 	}
-	if !strings.Contains(err.Error(), "outside allowed workspace roots") {
+	if !strings.Contains(err.Error(), "outside the project") {
 		t.Fatalf("expected a workspace-policy error, got %q", err)
 	}
 }

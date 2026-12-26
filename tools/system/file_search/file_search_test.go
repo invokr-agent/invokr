@@ -135,7 +135,7 @@ func TestFileSearchRejectsOutsideWorkspaceGlob(t *testing.T) {
 		Name:      "file_search",
 		Arguments: json.RawMessage(`{"query":"x","path_glob":"../*.go"}`),
 	})
-	if err == nil || !strings.Contains(err.Error(), "outside allowed workspace roots") {
+	if err == nil || !strings.Contains(err.Error(), "outside the project") {
 		t.Fatalf("expected traversal glob rejection, got %v", err)
 	}
 	if seen.Audit == nil || seen.Audit.Outcome != "failed" {

@@ -352,7 +352,7 @@ func (s *Service) discoverProjectDoc(path string, d os.DirEntry, walkErr error) 
 
 func (s *Service) discoverProjectFile(path string, rel string, d os.DirEntry) (candidateFile, bool, error) {
 	if !s.workspace.Allows(path) {
-		return candidateFile{}, false, fmt.Errorf("path %q is outside allowed workspace roots", rel)
+		return candidateFile{}, false, fmt.Errorf("path %q is outside the project", rel)
 	}
 	if !isRetrievalDoc(rel) || d.Type()&os.ModeSymlink != 0 {
 		return candidateFile{}, false, nil

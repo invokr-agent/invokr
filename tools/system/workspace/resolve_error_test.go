@@ -16,7 +16,7 @@ func TestResolveErrorNamesTheWorkspaceRoot(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected a path outside the workspace to be refused")
 	}
-	if !strings.Contains(err.Error(), "outside allowed workspace roots") {
+	if !strings.Contains(err.Error(), "outside the project") {
 		t.Fatalf("expected the existing wording kept, got %v", err)
 	}
 	if !strings.Contains(err.Error(), root) {

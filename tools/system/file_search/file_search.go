@@ -211,7 +211,7 @@ func normalizePathGlob(pathGlob string) (string, error) {
 	pathGlob = strutil.FirstNonEmptyTrimmed(pathGlob, "**/*")
 	slashed := filepath.ToSlash(pathGlob)
 	if filepath.IsAbs(pathGlob) || strings.Contains(slashed, "../") || strings.HasPrefix(slashed, "..") {
-		return "", fmt.Errorf("path_glob %q is outside allowed workspace roots", pathGlob)
+		return "", fmt.Errorf("path_glob %q is outside the project", pathGlob)
 	}
 	return pathGlob, nil
 }
