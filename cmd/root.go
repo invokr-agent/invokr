@@ -68,9 +68,6 @@ func newRootCmd(app config.AppConfig, bootstrap runtimeBootstrap) (*cobra.Comman
 			// flag and argument validation happen before PersistentPreRunE and
 			// still print usage, which is the case where it helps.
 			cmd.SilenceUsage = true
-			if skipsRuntimeBootstrap(cmd) {
-				return nil
-			}
 			// --base-url is the escape hatch back to single-provider mode: a
 			// router table configured for daily use must not swallow a
 			// deliberate one-off override (ad hoc testing, a mocked provider
@@ -79,6 +76,9 @@ func newRootCmd(app config.AppConfig, bootstrap runtimeBootstrap) (*cobra.Comman
 			// or model in play.
 			if cmd.Root().PersistentFlags().Changed("base-url") {
 				appConfig.Provider.Router = config.RouterConfig{}
+			}
+			if skipsRuntimeBootstrap(cmd) {
+				return nil
 			}
 			// --allow-all means "nobody is watching, approve everything".
 			// The shell's executable allowlist is a separate gate that would

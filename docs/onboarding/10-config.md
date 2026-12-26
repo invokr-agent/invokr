@@ -9,7 +9,7 @@ Package: `config/`. The single source of truth is `config.AppConfig`.
 2. **Config file** — `~/.invokr/config.json` (`LoadFile`; a missing file is
    fine).
 3. **Environment** — `withEnv()`: every knob has a `INVOKR_*` var (plus
-   `OPENAI_API_KEY`); parsing is forgiving (bad values keep the fallback).
+   `OPENAI_API_KEY`, for OpenAI's own address only); parsing is forgiving (bad values keep the fallback).
 4. **Flags** — Cobra binds global flags (`--base-url`, `--model`,
    `--log-*`) and the agent/exec-only session flags (`--sandbox`,
    `--context-window-tokens`, `--tools`, `--mode`, …) directly onto the

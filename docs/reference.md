@@ -93,7 +93,9 @@ Common environment overrides:
 
 - `INVOKR_BASE_URL=http://localhost:8080`
 - `INVOKR_MODEL=<model>` (unset: the first model the server lists)
-- `INVOKR_PROVIDER_API_KEY=...` or `OPENAI_API_KEY=...`
+- `INVOKR_PROVIDER_API_KEY=...`: the key for the configured server (or
+  `provider.api_key`). `OPENAI_API_KEY` is used for `https://api.openai.com`
+  only; to send it to another server, set `INVOKR_PROVIDER_API_KEY="$OPENAI_API_KEY"`
 - `INVOKR_MEMORY_DIR=/path/to/markdown-memory`
 - `INVOKR_TOOLBOX_DIR=/path/to/toolbox`
 - `INVOKR_TOOLBOX_ISOLATE_ENV=true`

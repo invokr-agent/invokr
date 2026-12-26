@@ -68,3 +68,35 @@ func TestSavedServerAddressIsTheOneCalled(t *testing.T) {
 		t.Fatalf("the address is not in one place, or other keys are lost:\n%s", data)
 	}
 }
+
+// A server the user runs never sees the key another program left in the
+// environment, but does see the one set for invokr.
+func TestCustomServerGetsNoOpenAIKey(t *testing.T) {
+	var auth atomic.Value
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth.Store(r.Header.Get("Authorization"))
+		_, _ = w.Write([]byte(`{"data":[{"id":"m"}]}`))
+	}))
+	t.Cleanup(server.Close)
+	t.Setenv("OPENAI_API_KEY", "openai-key")
+	for invokrKey, want := range map[string]string{"": "", "mine": "Bearer mine"} {
+		t.Setenv("INVOKR_HOME", t.TempDir())
+		t.Setenv("INVOKR_PROVIDER_API_KEY", invokrKey)
+		if err := config.SetSetupFields(config.DefaultConfigPath(), server.URL, "m", false); err != nil {
+			t.Fatal(err)
+		}
+		app, err := config.LoadDefaultFileWithProfile("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		app.Workspace.Root = t.TempDir()
+		rt, err := Bootstrap(app, Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = rt.Cleanup()
+		if got := auth.Load(); got != want {
+			t.Fatalf("Authorization = %q, want %q", got, want)
+		}
+	}
+}

@@ -126,8 +126,8 @@ func checkProvider(ctx context.Context, p config.ProviderConfig) ([]string, chec
 	if err != nil {
 		return nil, checkResult{"provider", "fail", fmt.Sprintf("invalid base_url %q: %v", p.BaseURL, err), fixURL}
 	}
-	if p.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+p.APIKey)
+	if key := p.ServerAPIKey(); key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
 	}
 	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
 	if err != nil {

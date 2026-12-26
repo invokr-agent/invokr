@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -122,7 +123,7 @@ type RelayConfig struct {
 
 type ProviderConfig struct {
 	BaseURL             string        `json:"base_url,omitempty" env:"INVOKR_BASE_URL"`
-	APIKey              string        `json:"api_key,omitempty" env:"OPENAI_API_KEY,INVOKR_PROVIDER_API_KEY"`
+	APIKey              string        `json:"api_key,omitempty" env:"INVOKR_PROVIDER_API_KEY"`
 	Model               string        `json:"model,omitempty" env:"INVOKR_MODEL"`
 	ContextWindowTokens int           `json:"context_window_tokens,omitempty" env:"INVOKR_CONTEXT_WINDOW_TOKENS"`
 	HTTPTimeout         time.Duration `json:"http_timeout,omitempty" env:"INVOKR_PROVIDER_HTTP_TIMEOUT"`
@@ -191,12 +192,34 @@ func (c ProviderConfig) Server() (baseURL, model string) {
 	return cmp.Or(c.Router.Providers[provider].BaseURL, c.BaseURL), cmp.Or(c.Router.Profiles[profile].Model, c.Model)
 }
 
-// resolveRouter hands the shared address and model to the router entries that
+// ServerAPIKey is the key for the server requests go to.
+func (c ProviderConfig) ServerAPIKey() string {
+	if id, _ := c.Router.selected(); id != "" {
+		p := c.Router.Providers[id]
+		return cmp.Or(Env(p.APIKeyEnv), p.APIKey)
+	}
+	return c.ownKey()
+}
+
+// ownKey is the key for BaseURL. OPENAI_API_KEY is often set for other
+// programs, so it goes to OpenAI's own host only; any other server gets the
+// key that was set for invokr.
+func (c ProviderConfig) ownKey() string {
+	if u, err := url.Parse(c.BaseURL); err == nil && u.Scheme == "https" && u.Host == "api.openai.com" && Env("INVOKR_PROVIDER_API_KEY") == "" {
+		return cmp.Or(Env("OPENAI_API_KEY"), c.APIKey)
+	}
+	return c.APIKey
+}
+
+// resolveRouter hands the shared address, key and model to the router entries that
 // name none, and makes BaseURL the address in use for everything that shows it.
 func (c ProviderConfig) resolveRouter() ProviderConfig {
 	for id, p := range c.Router.Providers {
 		if p.compatible() && p.BaseURL == "" {
 			p.BaseURL = c.BaseURL
+			if p.APIKeyEnv == "" && p.APIKey == "" {
+				p.APIKey = c.ownKey()
+			}
 			c.Router.Providers[id] = p
 		}
 	}

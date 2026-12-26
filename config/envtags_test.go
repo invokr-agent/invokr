@@ -1,7 +1,10 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -90,20 +93,39 @@ func TestApplyEnvIgnoresUnsetAndUnparsable(t *testing.T) {
 	}
 }
 
-// TestApplyEnvLastNameWins covers a tag naming several variables.
-func TestApplyEnvLastNameWins(t *testing.T) {
-	t.Setenv("OPENAI_API_KEY", "from-openai")
-	cfg := AppConfig{}
-	applyEnv(&cfg)
-	if cfg.Provider.APIKey != "from-openai" {
-		t.Fatalf("APIKey = %q, want from-openai", cfg.Provider.APIKey)
-	}
-
-	t.Setenv("INVOKR_PROVIDER_API_KEY", "from-invokr")
-	cfg = AppConfig{}
-	applyEnv(&cfg)
-	if cfg.Provider.APIKey != "from-invokr" {
-		t.Fatalf("APIKey = %q, want from-invokr", cfg.Provider.APIKey)
+// OPENAI_API_KEY is for OpenAI: no other server gets it, with or without a
+// router table, unless the user names it or sets a key for invokr.
+func TestOpenAIKeyGoesToOpenAIOnly(t *testing.T) {
+	const table = `"router":{"providers":{"p":{"type":"openai-compatible"KEY}},"profiles":{"p":{"provider":"p","model":"m"}}}`
+	for _, tc := range []struct{ name, provider, invokrKey, want string }{
+		{"custom server", `"base_url":"http://mine/v1"`, "", ""},
+		{"lookalike host", `"base_url":"https://api.openai.com.example/v1"`, "", ""},
+		{"no transport security", `"base_url":"http://api.openai.com/v1"`, "", ""},
+		{"openai", `"base_url":"https://api.openai.com/v1"`, "", "from-openai"},
+		{"custom server, invokr key", `"base_url":"http://mine/v1"`, "from-invokr", "from-invokr"},
+		{"openai, invokr key", `"base_url":"https://api.openai.com/v1"`, "from-invokr", "from-invokr"},
+		{"custom server, key in the file", `"base_url":"http://mine/v1","api_key":"stored"`, "", "stored"},
+		{"table, custom server", `"base_url":"http://mine/v1",` + strings.Replace(table, "KEY", "", 1), "", ""},
+		{"table, key in the file", `"base_url":"http://mine/v1","api_key":"stored",` + strings.Replace(table, "KEY", "", 1), "", "stored"},
+		{"table, own address", `"api_key":"stored",` + strings.Replace(table, "KEY", `,"base_url":"http://other"`, 1), "", ""},
+		{"table, key named by the user", `"base_url":"http://mine/v1",` + strings.Replace(table, "KEY", `,"api_key_env":"OPENAI_API_KEY"`, 1), "", "from-openai"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("INVOKR_HOME", t.TempDir())
+			t.Setenv("OPENAI_API_KEY", "from-openai")
+			t.Setenv("INVOKR_PROVIDER_API_KEY", tc.invokrKey)
+			path := filepath.Join(t.TempDir(), "config.json")
+			if err := os.WriteFile(path, []byte(`{"provider":{`+tc.provider+`}}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := loadTestFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := cfg.Provider.ServerAPIKey(); got != tc.want {
+				t.Fatalf("key = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
