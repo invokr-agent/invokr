@@ -1,7 +1,8 @@
 # Per-model request options
 
 Open **Ctrl+O → Model options** (Ctrl+Left from the first tab). The heading
-identifies the current session model. Every field shows its effective value and
+identifies the current session model; the reasoning level is on the same page.
+Every other field shows its effective value and
 resolution source. Edit the override and choose Save; Escape or Cancel does not
 save. Saving updates subsequent main requests and the existing `config.json`.
 An in-flight request retains its snapshot. Other running sessions pick up file
@@ -66,7 +67,7 @@ thresholds are changed.
 
 ## Reasoning level
 
-`/reasoning LEVEL`, or Reasoning on the Session tab, sets the level for the
+`/reasoning LEVEL`, or the first field of the Model options page, sets the level for the
 current model and saves it in `agent.reasoning_efforts`, so it is still set
 after `/clear`, a restart or a resume. A model without a saved level uses
 `agent.reasoning_effort`; `INVOKR_REASONING_EFFORT` wins over both at the start

@@ -1,6 +1,7 @@
 package agentui
 
 import (
+	"cmp"
 	"fmt"
 
 	"charm.land/huh/v2"
@@ -13,9 +14,10 @@ type modelOptionsSession interface {
 }
 
 type modelOptionsDraft struct {
-	model  string
-	values map[string]*string
-	save   bool
+	model                     string
+	values                    map[string]*string
+	reasoning, savedReasoning string
+	save                      bool
 }
 
 func (m *model) modelOptionsSettings() []huh.Field {
@@ -31,6 +33,11 @@ func (m *model) modelOptionsSettings() []huh.Field {
 	draft := &m.settings.modelOptions
 	*draft = modelOptionsDraft{model: name, values: map[string]*string{}}
 	fields := []huh.Field{huh.NewNote().Title("Model: " + name).Description("Blank inherits startup settings; omit excludes the field. Save applies to subsequent main requests and persists for this model. Environment overrides win. Small output caps can truncate thinking or tool calls.")}
+	if rs, ok := m.session.(reasoningSession); ok {
+		draft.savedReasoning = cmp.Or(rs.ReasoningEffort().Level, "default")
+		draft.reasoning = draft.savedReasoning
+		fields = append(fields, huh.NewSelect[string]().Title("Reasoning level").Options(huh.NewOptions(reasoningLevels...)...).Value(&draft.reasoning).Inline(true))
+	}
 	for _, value := range values {
 		draft.values[value.Option.Key] = new(value.Override)
 		fields = append(fields, huh.NewInput().Title(value.Option.Label).
@@ -51,4 +58,7 @@ func (m *model) saveModelOptions() {
 		return
 	}
 	m.commandMessage("model options saved for " + draft.model + " (next main request; environment overrides still apply)")
+	if draft.reasoning != draft.savedReasoning {
+		m.commandMessage(reasoningFeedback(m.session, []string{draft.reasoning}))
+	}
 }

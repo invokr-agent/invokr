@@ -30,6 +30,11 @@ func TestModelOptionsSaveSwitchAndRequest(t *testing.T) {
 	if err != nil || model != "a" || values[0].Effective != "32768" || values[0].Source != "model config" {
 		t.Fatalf("effective options: %s, %+v, %v", model, values, err)
 	}
+	// Right after /model b the page is b's, like the reasoning level.
+	s.SetModel("b")
+	if model, values, err = s.ModelOptions(); err != nil || model != "b" || values[0].Override != "" {
+		t.Fatalf("options after a switch: %s, %+v, %v", model, values, err)
+	}
 	call := func() {
 		t.Helper()
 		if _, err := g.completeAttempt(context.Background(), []inference.Message{inference.UserMessage("hi")}, "s", false, false); err != nil {

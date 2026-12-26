@@ -208,17 +208,11 @@ func (m *model) viewSettings() []huh.Field {
 
 func (m *model) sessionSettings() []huh.Field {
 	modes := []string{"manual", "auto", "plan"}
-	fields := []huh.Field{
+	return []huh.Field{
 		m.choice(1, "Model", currentModel(m.session), m.settings.models, func(m *model, v string) { runModelCommand(m, "/model "+v, nil) }),
 		m.choice(1, "Mode", string(m.policy.Mode()), modes, argSetter((*model).setApprovalMode)),
 		m.choice(1, "Reads outside workspace", readsState(m.policy), []string{config.ReadsWorkspace, config.ReadsAsk}, argSetter((*model).setReads)),
 	}
-	if rs, ok := m.session.(reasoningSession); ok {
-		fields = append(fields, m.choice(1, "Reasoning", cmp.Or(rs.ReasoningEffort().Level, "default"), reasoningLevels, func(m *model, v string) {
-			m.commandMessage(reasoningFeedback(m.session, []string{v}))
-		}))
-	}
-	return fields
 }
 
 // autoSettings are what Auto may do without asking, for this session.

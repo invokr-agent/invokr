@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 
@@ -30,7 +31,7 @@ func (s *Session) ModelOptions() (string, []config.ModelOptionValue, error) {
 	if !ok {
 		return "", nil, fmt.Errorf("model options unavailable")
 	}
-	model, settings := g.Model(), g.modelOptionSettings()
+	model, settings := cmp.Or(s.PendingModel(), g.Model()), g.modelOptionSettings()
 	req, err := clients.ApplyModelOptions(g.buildRequest(model, nil, nil), settings)
 	if err != nil {
 		return model, nil, err
