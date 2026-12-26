@@ -196,6 +196,17 @@ func (c ProviderConfig) Server() (baseURL, model string) {
 	return cmp.Or(c.Router.Providers[provider].BaseURL, c.BaseURL), cmp.Or(c.Router.Profiles[profile].Model, c.Model)
 }
 
+// InUse names what requests go to: a server's address, or a hosted provider.
+func (c ProviderConfig) InUse() string {
+	_, profile := c.Router.selected()
+	id := c.Router.Profiles[profile].Provider
+	if id != "" && !c.Router.Providers[id].compatible() {
+		return id
+	}
+	baseURL, _ := c.Server()
+	return baseURL
+}
+
 // ServerAPIKey is the key for the server requests go to.
 func (c ProviderConfig) ServerAPIKey() string {
 	if id, _ := c.Router.selected(); id != "" {

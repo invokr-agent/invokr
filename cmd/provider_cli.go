@@ -31,7 +31,7 @@ func NewProviderCmd() *cobra.Command {
 	providerCmd := &cobra.Command{
 		Use:     "provider",
 		Short:   "Install model providers and store their API keys",
-		Long:    "A provider is what actually talks to a model vendor. Anthropic, Bedrock\nand OpenAI run as their own process, downloaded by `install`;\nopenai-compatible endpoints need nothing installed and are served\nin-process.\n\nInstalling one also defines a profile for it — `invokr config profiles`\nlists them, `invokr config use` switches between them.",
+		Long:    "A provider is what actually talks to a model vendor. Anthropic, Bedrock\nand OpenAI run as their own process, downloaded by `install`;\nopenai-compatible endpoints need nothing installed and are served\nin-process.\n\n`invokr config profiles` lists the providers that are set up, `invokr\nconfig use` switches between them.",
 		Example: "  invokr provider list\n  invokr provider install anthropic\n  printf %s \"$ANTHROPIC_API_KEY\" | invokr provider set-key anthropic\n  invokr config use anthropic",
 		GroupID: groupConfigure,
 	}
@@ -76,7 +76,7 @@ func newProviderKeyCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "set-key <provider>",
 		Short: "Store a provider's API key, read from stdin",
-		Long:  "Reads the key from stdin and writes it to provider.router.providers.<provider>.api_key,\nreplacing any api_key_env reference. The key is stored in the config file in plain\ntext; to keep it out of the file, set api_key_env instead and export the variable.\n\n  invokr provider set-key anthropic < key.txt\n  printf %s \"$ANTHROPIC_API_KEY\" | invokr provider set-key anthropic",
+		Long:  "Reads the key from stdin and stores it with that provider in\n~/.invokr/config.json, replacing any api_key_env reference. The file holds the key\nin plain text; to keep it out, set api_key_env there and export the variable.\n\n  invokr provider set-key anthropic < key.txt\n  printf %s \"$ANTHROPIC_API_KEY\" | invokr provider set-key anthropic",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			raw, err := io.ReadAll(cmd.InOrStdin())
@@ -113,7 +113,7 @@ func newProviderInstallCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:       "install [type]",
 		Short:     "Download a provider process and store its API key",
-		Long:      "Downloads go-inference-router-provider-<type> from the signed release\nregistry, then prompts for the provider's API key and stores it in the\nconfig.\n\nNo Go toolchain is needed. The manifest is verified against the release\nsigning key, the download must match the size and SHA-256 it names, and\nthe digest is checked again every time the provider is launched. The\nbinary lands in the router's cache, not on PATH.\n\nThe newest stable release is installed: the registry describes the\ncurrent release's artifacts, and compatibility is carried by the\nprotocol the binary speaks rather than by matching version numbers.\n\nOn a terminal, the provider type and key are prompted for when not supplied.\nWithout a terminal nothing is asked, so scripts stay non-interactive;\nuse 'invokr provider set-key' to store a key from a pipe.",
+		Long:      "Downloads go-inference-router-provider-<type> from the signed release\nregistry, then prompts for the provider's API key and stores it in the\nconfig.\n\nNo Go toolchain is needed. The manifest is verified against the release\nsigning key, the download must match the size and SHA-256 it names, and\nthe digest is checked again every time the provider is launched. The\nbinary lands in a cache folder, not on PATH.\n\nThe newest stable release is installed: the registry describes the\ncurrent release's artifacts, and compatibility is carried by the\nprotocol the binary speaks rather than by matching version numbers.\n\nOn a terminal, the provider type and key are prompted for when not supplied.\nWithout a terminal nothing is asked, so scripts stay non-interactive;\nuse 'invokr provider set-key' to store a key from a pipe.",
 		Args:      cobra.MaximumNArgs(1),
 		ValidArgs: providerTypes(),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -170,7 +170,7 @@ func storeKeyInteractively(cmd *cobra.Command, providerType string) error {
 		return err
 	}
 	path := config.DefaultConfigPath()
-	// A config written before the router table existed has nowhere to put a
+	// A config without a provider table has nowhere to put a
 	// provider, so define one rather than sending the user to edit JSON.
 	if err := config.EnsureRouterProvider(path, providerType, providerType, model); err != nil {
 		_, _ = fmt.Fprintf(out, "installed, but the config was not updated: %v\n", err)
@@ -181,7 +181,7 @@ func storeKeyInteractively(cmd *cobra.Command, providerType string) error {
 		return nil
 	}
 	_, _ = fmt.Fprintf(out, "stored key for provider %s in %s\n", providerType, path)
-	_, _ = fmt.Fprintf(out, "profile %q now serves %s; switch with 'invokr config use %s'\n", providerType, model, providerType)
+	_, _ = fmt.Fprintf(out, "provider %s uses %s; switch to it with 'invokr config use %s'\n", providerType, model, providerType)
 	return nil
 }
 
@@ -190,8 +190,8 @@ func resolveProviderModel(providerType string) (string, error) {
 		return model, nil
 	}
 	var model string
-	return runPromptField(huh.NewInput().Title(fmt.Sprintf("Which %s model should the profile use?", providerType)).
-		Description("Written to the profile; change it any time in the config.").Value(&model), &model)
+	return runPromptField(huh.NewInput().Title(fmt.Sprintf("Which %s model should invokr use?", providerType)).
+		Description("Saved in config.json; change it there any time.").Value(&model), &model)
 }
 
 func runPromptField(field huh.Field, value *string) (string, error) {

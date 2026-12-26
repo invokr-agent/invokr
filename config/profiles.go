@@ -117,7 +117,7 @@ func ApplyNamedProfile(cfg AppConfig, homeDir, name string) (AppConfig, error) {
 		cfg.Provider.Router.Active = name
 		return cfg, nil
 	}
-	return AppConfig{}, fmt.Errorf("profile %q not found in %s or the router table", name, ProfilesDir(homeDir))
+	return AppConfig{}, fmt.Errorf("no provider or profile %q: `invokr config profiles` lists them, files go in %s", name, ProfilesDir(homeDir))
 }
 
 // withProfile overlays one file profile. Provider/model land in the
@@ -126,7 +126,7 @@ func ApplyNamedProfile(cfg AppConfig, homeDir, name string) (AppConfig, error) {
 // router profile and would otherwise undo a bare Provider.Model override.
 func (c AppConfig) withProfile(p Profile) (AppConfig, error) {
 	if p.Provider != nil && !c.Provider.Router.Enabled() {
-		return AppConfig{}, fmt.Errorf("profile %q sets a provider but no router table is configured", p.Name)
+		return AppConfig{}, fmt.Errorf("profile %q sets a provider but none is set up; `invokr provider install` adds one", p.Name)
 	}
 	if err := c.routeProfile(p); err != nil {
 		return AppConfig{}, err
@@ -162,7 +162,7 @@ func (c *AppConfig) routeProfile(p Profile) error {
 	}
 	base, ok := router.Profiles[router.Active]
 	if !ok && p.Provider == nil {
-		return fmt.Errorf("profile %q sets no provider and no active router profile supplies one", p.Name)
+		return fmt.Errorf("profile %q sets no provider, and none is in use to take over", p.Name)
 	}
 	entry := RouterProfileConfig{Provider: base.Provider, Model: base.Model}
 	if p.Provider != nil {

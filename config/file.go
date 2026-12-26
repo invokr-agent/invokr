@@ -140,7 +140,7 @@ func editRouterTable(path string, edit func(raw, router map[string]any) error) e
 		}
 		router, _ := provider["router"].(map[string]any)
 		if router == nil {
-			return fmt.Errorf("config %s defines no provider.router table; `invokr provider install` adds one", path)
+			return fmt.Errorf("config %s has no other provider set up; `invokr provider install` adds one", path)
 		}
 		return edit(raw, router)
 	})
@@ -162,7 +162,7 @@ func SetActiveProfile(path, profile string) error {
 	return editRouterTable(path, func(raw, router map[string]any) error {
 		profiles, _ := router["profiles"].(map[string]any)
 		if _, ok := profiles[profile]; !ok {
-			return fmt.Errorf("profile %q is not defined in %s or %s", profile, path, ProfilesDir(InvokrHomeDir()))
+			return fmt.Errorf("no provider or profile %q in %s or %s", profile, path, ProfilesDir(InvokrHomeDir()))
 		}
 		router["active"] = profile
 		delete(raw, "profile") // a router pick replaces an earlier markdown one

@@ -157,7 +157,7 @@ func newRouterDriver(spec RouterSpec, httpClient *http.Client, stall time.Durati
 		Config: &cfg, Secrets: envSecrets{}, HTTPClient: httpClient, StallTimeout: stall,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("open router: %w", err)
+		return nil, fmt.Errorf("open provider: %w", err)
 	}
 	return &routerDriver{
 		router: r, active: profileID, cfg: cfg, derived: map[string]string{},

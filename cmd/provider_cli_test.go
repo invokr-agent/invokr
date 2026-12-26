@@ -56,3 +56,45 @@ func TestSetKeyThenUseProviderOnFreshSetup(t *testing.T) {
 	invoke("", "config", "use", "local")
 	check("local", "m")
 }
+
+// Users see providers; the table behind them is named nowhere on the screen.
+func TestScreenSaysProviderNotRouter(t *testing.T) {
+	t.Setenv("INVOKR_HOME", t.TempDir())
+	if err := config.SetSetupFields(config.DefaultConfigPath(), "http://mine/v1", "m", false); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) string {
+		app, err := config.LoadDefaultFileWithProfile("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out strings.Builder
+		root, _ := NewRootCmd(app)
+		root.SetIn(strings.NewReader("key\n"))
+		root.SetOut(&out)
+		root.SetErr(&out)
+		root.SetArgs(args)
+		if err := root.Execute(); err != nil {
+			out.WriteString(err.Error())
+		}
+		return strings.ReplaceAll(out.String(), "go-inference-router-provider", "")
+	}
+	for _, tc := range []struct{ args, want string }{
+		{"config use nope", "no other provider"},
+		{"provider set-key anthropic", "stored key"},
+		{"config use nope", `no provider or profile "nope"`},
+		{"config use anthropic", "now using provider anthropic"},
+		{"config", "provider   anthropic"},
+		{"config --help", "--profile"},
+		{"provider set-key --help", "api_key_env"},
+		{"provider install --help", "cache folder"},
+	} {
+		got := run(strings.Fields(tc.args)...)
+		if !strings.Contains(got, tc.want) || strings.Contains(got, "router") {
+			t.Errorf("%s: %s\nwant %q and no \"router\"", tc.args, got, tc.want)
+		}
+	}
+	if _, err := config.LoadDefaultFileWithProfile("nope"); err == nil || strings.Contains(err.Error(), "router") {
+		t.Errorf("--profile nope: %v", err)
+	}
+}

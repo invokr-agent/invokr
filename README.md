@@ -152,7 +152,7 @@ from a signed release registry, verifies it and stores your API key:
 
 ```bash
 invokr provider install anthropic        # prompts for the API key
-invokr config use anthropic              # switch the active profile
+invokr config use anthropic              # use that provider from now on
 invokr
 ```
 

@@ -132,7 +132,7 @@ func registerRootFlags(rootCmd *cobra.Command, appConfig *config.AppConfig, logV
 	// --profile is consumed before cobra runs (main.go profileRequested): the
 	// overlay must land under the flag bindings above. Registered here only so
 	// cobra accepts the flag and documents it.
-	flags.String("profile", "", "Run with a profile from ~/.invokr/profiles/<name>.md, <name>.json, or the router table")
+	flags.String("profile", "", "Run with a profile from ~/.invokr/profiles/<name>.md, <name>.json, or a provider set up with invokr provider")
 	flags.StringVar(&appConfig.Log.Level, "log-level", appConfig.Log.Level, "Default log level: debug, info, warn, error, dpanic, panic, or fatal")
 	flags.StringVar(&appConfig.Log.Format, "log-format", appConfig.Log.Format, "Log format: console or json")
 	flags.StringVar(&appConfig.Log.Output, "log-output", appConfig.Log.Output, "Log output path, stdout, or stderr")

@@ -51,7 +51,7 @@ func NewConfigCmd(app *config.AppConfig) *cobra.Command {
 func renderConfigSummary(out io.Writer, app *config.AppConfig) error {
 	home := config.InvokrHomeDir()
 	rows := [][2]string{
-		{"provider", app.Provider.BaseURL},
+		{"provider", app.Provider.InUse()},
 		{"model", cmp.Or(app.Provider.Model, "(first model the server lists)")},
 		{"profile", cmp.Or(app.Profile, "(none)")},
 		{"mode", cmp.Or(app.SessionMode, "manual")},
@@ -183,7 +183,7 @@ func newUseProfileCmd(app *config.AppConfig) *cobra.Command {
 				return err
 			}
 			app.Provider.Router.Active = args[0]
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "active profile is now %s (%s via %s)\n", args[0], profile.Model, profile.Provider)
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "now using provider %s (%s)\n", profile.Provider, cmp.Or(profile.Model, "first model the server lists"))
 			return err
 		},
 	}
