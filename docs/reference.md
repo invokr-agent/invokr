@@ -356,8 +356,9 @@ There is nothing to install or build, and no `llama.cpp` checkout is needed.
 ## Tool result filtering (tokf)
 
 Invokr can filter model-visible tool results through tokf when tokf is
-installed and filtering is enabled. If tokf is enabled but unavailable, Invokr
-logs a warning and continues with unfiltered tool results.
+installed and filtering is enabled. Without tokf, Invokr continues with
+unfiltered tool results; it logs a warning only when `INVOKR_TOKF_BIN` names a
+binary that is not there.
 
 ```bash
 brew install mpecan/tokf/tokf

@@ -2,11 +2,16 @@ package integrations
 
 import (
 	"context"
-	"github.com/invokr-agent/invokr/tools/core"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
+
+	"github.com/invokr-agent/invokr/config"
+	"github.com/invokr-agent/invokr/tools/core"
 )
 
 func TestTokfResultFilterRunsTokfWithMetadataStdinAndEnvironment(t *testing.T) {
@@ -94,5 +99,19 @@ func TestTokfResultFilterFallsBackToInputOnTokfFailure(t *testing.T) {
 	}
 	if got != "raw result" {
 		t.Fatalf("expected unfiltered fallback output, got %q", got)
+	}
+}
+
+func TestMissingTokfWarnsOnlyWhenConfigured(t *testing.T) {
+	was := runningFromGoTestBinary
+	t.Cleanup(func() { runningFromGoTestBinary = was })
+	runningFromGoTestBinary = func() bool { return false }
+	t.Setenv("PATH", t.TempDir())
+	for bin, want := range map[string]int{"": 0, "/no/such/tokf": 1} {
+		core, logs := observer.New(zap.WarnLevel)
+		ResultFilterForConfig(config.ToolboxConfig{TokfBin: bin}, zap.New(core))
+		if logs.Len() != want {
+			t.Errorf("binary %q: %d warnings, want %d", bin, logs.Len(), want)
+		}
 	}
 }
