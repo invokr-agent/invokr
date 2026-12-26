@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/invokr-agent/invokr/capability/approval"
 	"github.com/invokr-agent/invokr/platform/events"
 	"github.com/invokr-agent/invokr/platform/turn"
@@ -100,6 +102,50 @@ func denyPlainApprovals(approvals *approval.Broker, grants *approval.Store, errO
 type plainResponseRenderer struct {
 	out, errOut   io.Writer
 	deltaRendered bool
+	// held is the tail of a delta cut mid-escape-sequence.
+	held string
+}
+
+// writeDelta prints one streamed piece of an answer. A provider may cut a
+// chunk in the middle of an escape sequence, so an unterminated sequence at the
+// end of a chunk waits for its rest instead of leaking a bare 0x1b.
+func (r *plainResponseRenderer) writeDelta(text string) {
+	if r.held != "" {
+		text = r.held + text
+		r.held = ""
+	}
+	if i := unterminatedEscape(text); i >= 0 {
+		r.held, text = text[i:], text[:i]
+	}
+	writePlain(r.out, text)
+}
+
+// unterminatedEscape is where an escape sequence that never ends starts, or -1
+// when every sequence in s is complete.
+func unterminatedEscape(s string) int {
+	i := strings.LastIndexByte(s, 0x1b)
+	if i < 0 {
+		return -1
+	}
+	rest := s[i+1:]
+	if rest == "" {
+		return i
+	}
+	switch rest[0] {
+	case '[': // CSI: ends at a byte in @ through ~
+		for j := 1; j < len(rest); j++ {
+			if rest[j] >= '@' && rest[j] <= '~' {
+				return -1
+			}
+		}
+	case ']': // OSC: ends at BEL or ST
+		if strings.ContainsAny(rest, "\a") || strings.Contains(rest, "\x1b\\") {
+			return -1
+		}
+	default:
+		return -1
+	}
+	return i
 }
 
 func (r *plainResponseRenderer) handleEvent(ev events.Event) {
@@ -120,10 +166,11 @@ func (r *plainResponseRenderer) handleEvent(ev events.Event) {
 		writePlain(r.out, renderResponseHeader(0), "\n")
 		r.deltaRendered = true
 	}
-	writePlain(r.out, ev.Delta.Text)
+	r.writeDelta(ev.Delta.Text)
 }
 
 func (r *plainResponseRenderer) finish(resp turn.AgentResponse) {
+	r.held = "" // a cut-off sequence holds no words of its own
 	if !r.deltaRendered {
 		message := turn.AppendExecutionGuard(turn.AppendToolOutcomeGuard(resp.Message, resp.ToolFailures), resp.ExecutionEvidence)
 		writePlain(r.out, renderResponseWithUsage(message, resp.Usage, 0), "\n\n", renderPrompt())
@@ -187,9 +234,12 @@ func renderModelList(models []string, current string) string {
 // unguarded Fprint calls interleave mid-line.
 var plainWriteMu sync.Mutex
 
+// writePlain is every plain-mode write. A pipe has no terminal to paint for,
+// so escape sequences — the app's own styling and anything the model streamed —
+// are taken out here; the words and line breaks stay.
 func writePlain(w io.Writer, args ...any) {
 	plainWriteMu.Lock()
 	defer plainWriteMu.Unlock()
 	//nolint:errcheck
-	fmt.Fprint(w, args...)
+	fmt.Fprint(w, ansi.Strip(fmt.Sprint(args...)))
 }

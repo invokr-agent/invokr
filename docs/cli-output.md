@@ -27,6 +27,11 @@ Consequences worth stating:
 
 - `invokr sessions | grep`, `invokr doctor > report.txt` and a CI log all get
   byte-identical text with no escape sequences. There is a test asserting it.
+- The agent's plain loop (`printf 'hi\n' | invokr`) is the same rule with a
+  different mechanism: it reuses the TUI's styles, so `agentui.writePlain` —
+  the one place that loop prints through — strips every escape sequence before
+  writing, the app's own and any the model streamed. A pipe gets the words and
+  no `0x1b`; a terminal keeps its colours.
 - `NO_COLOR` means "do not paint", not "change format". A user who sets it
   still gets the table, not JSON. See <https://no-color.org>.
 - Progress output goes to stderr and answers go to stdout, so redirecting
