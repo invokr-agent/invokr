@@ -252,11 +252,19 @@ func TestDecisionKeyWaitsForAPanelTheUserHasSeen(t *testing.T) {
 			t.Fatalf("%d requests left, want %d", got, left)
 		}
 	}
+	explained := func(want bool) {
+		t.Helper()
+		if got := strings.Contains(ansi.Strip(m.View().Content), "did not count"); got != want {
+			t.Fatalf("said that the key did not count = %v, want %v", got, want)
+		}
+	}
 	ask(2, 1)
 	clock = clock.Add(2 * time.Second)
 	ask(1, 2) // takes the place of call 2
 	press(400*time.Millisecond, 2)
+	explained(true)
 	press(textSettle, 1)
+	explained(false)
 	press(400*time.Millisecond, 0)
 
 	for range 60 {

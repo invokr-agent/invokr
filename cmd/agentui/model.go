@@ -590,6 +590,7 @@ func (m *model) updatePendingQueueKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, 
 		return m, nil, true
 	}
 	if !m.approvals.settled && m.decides(msg) {
+		m.syncChatViewport(false)
 		return m, nil, true
 	}
 	return m.updateQueueKey(msg)
@@ -1266,7 +1267,9 @@ func (m *model) chatTail() string {
 		if items := m.approvalQueue.Snapshot(); len(items) > 0 {
 			m.approvals.Show(items)
 			b.WriteString(m.approvalPanelView(items) + "\n")
-			if m.input.Value() != "" {
+			if m.approvals.tooEarly {
+				b.WriteString("  " + ui.Invokr.Warn.Render(ansi.Truncate("that key came too early and did not count; wait a second, then press it once", max(1, m.mainWidth()-2), "…")) + "\n")
+			} else if m.input.Value() != "" {
 				b.WriteString("  " + ui.Invokr.Muted.Render("your text is kept and comes back after this answer") + "\n")
 			}
 			b.WriteString("\n")

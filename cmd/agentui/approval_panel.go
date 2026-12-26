@@ -33,6 +33,7 @@ type approvalPanel struct {
 	settled    bool      // the key being handled came after enough quiet
 	keyed      bool      // a key was pressed since selected appeared
 	answered   bool      // the user decided selected, so the next one is expected
+	tooEarly   bool      // the last key was a decision that did not count
 	now        func() time.Time
 }
 
@@ -41,6 +42,7 @@ type approvalPanel struct {
 func (p *approvalPanel) Press(msg tea.KeyPressMsg, decision bool) {
 	text := msg.Text != "" || msg.Code == tea.KeyEnter
 	p.settled, p.keyed = !p.now().Before(p.quietUntil), true
+	p.tooEarly = decision && !p.settled
 	if text && (!decision || !p.settled) {
 		p.wait(textSettle)
 	}
@@ -81,6 +83,7 @@ func (p *approvalPanel) Show(items []approval.QueueItem) {
 			p.wait(textSettle)
 		}
 		p.cursor, p.selected, p.keyed, p.answered = next, ids[next], false, false
+		p.tooEarly = false
 		p.Collapse()
 	}
 }
