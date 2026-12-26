@@ -37,6 +37,8 @@ func DescribeError(err error) string {
 			return fmt.Sprintf("Can't reach the model server at %s. Is it running? Check provider.base_url, or run `invokr doctor`.", host)
 		}
 		return "Lost the connection to the model server mid-reply. Send the message again once it is back."
+	case provider.Kind == inference.KindAuth && provider.Status == 403:
+		return fmt.Sprintf("The model server refused access%s. Check that the API key for this provider may use this model.", errorDetail(provider))
 	case provider.Kind == inference.KindInvalidRequest && provider.Status == 404:
 		return "The model server answered 404 Not Found. Check provider.base_url (it usually ends in /v1) and the model name."
 	}
@@ -44,14 +46,27 @@ func DescribeError(err error) string {
 	if !ok {
 		return err.Error()
 	}
+	return fmt.Sprintf(wording, errorDetail(provider))
+}
+
+// errorDetail is the status and the server's own message. The message loses the
+// API's error type and its full stop, and an HTML error page is left out: only
+// a proxy sends one, and its status says the same.
+func errorDetail(provider *inference.Error) string {
 	detail := ""
 	if provider.Status != 0 {
 		detail = fmt.Sprintf(" (HTTP %d)", provider.Status)
 	}
-	if message := strings.TrimSpace(provider.Message); message != "" && provider.Kind != inference.KindEmptyResponse {
-		detail += ": " + message
+	message := strings.TrimSpace(provider.Message)
+	if kind, rest, ok := strings.Cut(message, "_error: "); ok && !strings.ContainsAny(kind, " :") {
+		message = rest
 	}
-	return fmt.Sprintf(wording, detail)
+	message = strings.TrimRight(message, ". ")
+	page := strings.ToLower(message)
+	if message == "" || provider.Kind == inference.KindEmptyResponse || strings.HasPrefix(page, "<html") || strings.HasPrefix(page, "<!doctype") {
+		return detail
+	}
+	return detail + ": " + message
 }
 
 // unreachableHost reports the host of a request that never connected: a

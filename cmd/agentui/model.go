@@ -815,6 +815,7 @@ func (m *model) updateResponse(msg responseMsg) (tea.Model, tea.Cmd) {
 		m.chatLog.Append(message{role: "error", text: clients.DescribeError(msg.err)})
 		m.recordedWarning = recordedHint("Failed", len(msg.evidence))
 	default:
+		m.err = nil // an earlier turn's error is no reason to exit with one
 		m.usage = msg.usage
 		m.hasUsage = true
 		m.chatLog.keepCutReply(msg.text)

@@ -10,6 +10,7 @@ import (
 	"syscall"
 
 	"github.com/invokr-agent/invokr/capability/docker_sandbox"
+	"github.com/invokr-agent/invokr/clients"
 	"github.com/invokr-agent/invokr/cmd"
 	"github.com/invokr-agent/invokr/config"
 	"github.com/invokr-agent/invokr/platform/setup"
@@ -20,7 +21,7 @@ func main() {
 	defer stop()
 
 	if err := run(ctx); err != nil {
-		fmt.Fprintln(os.Stderr, "Error:", err)
+		fmt.Fprintln(os.Stderr, "Error:", clients.DescribeError(err))
 		os.Exit(1)
 	}
 }
