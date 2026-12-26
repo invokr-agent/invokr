@@ -216,6 +216,9 @@ func TestRunnerSubstitutesEmptyModelResponse(t *testing.T) {
 	}
 	// The reason distinguishes a spent turn budget from a provider that just
 	// stopped, instead of leaving both as the same bare sentence.
+	if resp.Unfinished() == nil {
+		t.Fatal("a run without an answer counts as finished")
+	}
 	if !strings.Contains(resp.Message, "turn budget is spent: 1 of 1") {
 		t.Fatalf("Message = %q, want the spent turn budget named", resp.Message)
 	}

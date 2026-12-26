@@ -46,6 +46,20 @@ other observation-only types it carries no `item` and no thread outcome, and it
 never changes the final per-turn usage. Events from a delegated subagent's session
 (its runner shares the bus) stay out of this ledger.
 
+## Exit codes
+
+`invokr exec` and a prompt piped into `invokr` exit with:
+
+| Code | Meaning |
+|---|---|
+| 0 | The run finished with the model's own answer. |
+| 1 | The run failed, or a tool call was refused. |
+| 3 | The run stopped before it was done: turn, token, cost or time limit, repeated calls, or no usable answer. `stop_reason` in the ledger names which. |
+
+An unknown name in `--allow` or `--tools` is refused before the first request,
+with the valid names. Off a terminal, or with `NO_COLOR` set, the output carries
+no colours or control codes.
+
 ## Approvals
 
 An interactive run that spends its turn budget (`max_turns`, default 40) asks the approval panel `turn budget spent (40/40, last progress turn 38). Continue 40 more?` with y or n only (Esc stops; there is no `always`, since each grant is one batch), while ACP, `exec`, jobs and piped plain mode never ask.
@@ -123,7 +137,7 @@ Every other setting is advanced: [all of them, with defaults](advanced-settings.
 `tools.allowlist` cuts tool-selection dilution, which small models are sensitive
 to: every tool stays registered, but only the named ones are offered, each with
 its full schema. Unset offers every tool, but only the core set (`shell`,
-`read_file`, `edit`, `file_search`, `git_read`, `tool_search`, `todo`) ships its
+`read`, `edit`, `file_search`, `git_read`, `tool_search`, `todo`) ships its
 full schema each turn; the rest is listed by name and loads on `tool_search` or
 its first call. `tools.core` (`INVOKR_CORE_TOOLS`) adds tools to that core set.
 

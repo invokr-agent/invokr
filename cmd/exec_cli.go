@@ -14,6 +14,7 @@ import (
 	"github.com/invokr-agent/invokr/platform/runtime"
 	"github.com/invokr-agent/invokr/platform/turn"
 	"github.com/invokr-agent/invokr/support/strutil"
+	"github.com/invokr-agent/invokr/tools/system/toolbox"
 	"io"
 	"os"
 	"slices"
@@ -39,7 +40,7 @@ func NewExecCmd(services ServicesProvider, appConfig *config.AppConfig) *cobra.C
 	cmd := &cobra.Command{
 		Use:     "exec [prompt|-]",
 		Short:   "Run the agent non-interactively",
-		Long:    "The same agent as the TUI, without a terminal: one prompt in, one\nanswer out. The exit code is 0 unless the run fails or a tool call is\nrefused. Reads the prompt from the argument, or from\nstdin when it is '-' or absent.\n\nTool approvals auto-DENY here, because nobody is watching. Opt in per\ntier with --allow, or to everything with --allow-all; neither combines\nwith --mode.\n\n--resume <id>/--last continue a stored session, spelled the same as on\nthe interactive agent.",
+		Long:    "The same agent as the TUI, without a terminal: one prompt in, one\nanswer out. The exit code is 0 when the run finished, 1 when it failed or a\ntool call was refused, 3 when it stopped before it was done (turn,\ntoken or time limit, repeated calls, no usable answer). Reads the prompt from the argument, or from\nstdin when it is '-' or absent.\n\nTool approvals auto-DENY here, because nobody is watching. Opt in per\ntier with --allow, or to everything with --allow-all; neither combines\nwith --mode.\n\n--resume <id>/--last continue a stored session, spelled the same as on\nthe interactive agent.",
 		Example: "  invokr exec \"list the failing tests\"\n  git diff | invokr exec -                       # prompt on stdin\n  invokr exec --json \"...\" | jq .                # JSONL event ledger\n  invokr exec --allow read-only \"...\"            # let it read the workspace\n  invokr exec --allow tests \"why does go test fail?\"  # and run the tests\n  invokr exec --last \"and now write the fix\"     # continue the last session",
 		GroupID: groupRun,
 		Args:    cobra.MaximumNArgs(1),
@@ -56,6 +57,9 @@ func NewExecCmd(services ServicesProvider, appConfig *config.AppConfig) *cobra.C
 			}
 			runtimeServices, err := services()
 			if err != nil {
+				return err
+			}
+			if err := approval.CheckTiers(opts.allowTiers, toolbox.DeclaredTiers(runtimeServices.App.Toolbox)); err != nil {
 				return err
 			}
 			if opts.lastSession || opts.resumeID != "" {
@@ -191,7 +195,7 @@ func runExecPrompt(ctx context.Context, s runtime.Services, out io.Writer, errOu
 	if n > 0 {
 		return fmt.Errorf("%d tool call(s) refused", n)
 	}
-	return nil
+	return resp.Unfinished()
 }
 
 // withoutDenied leaves out the refusals the progress trace already printed.

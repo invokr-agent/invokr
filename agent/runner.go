@@ -338,7 +338,7 @@ func (r *Runner) run(ctx context.Context, req RunRequest) (turnpkg.AgentResponse
 			r.logTurnFailed(ctx, turn, turnStarted, err)
 			return r.failedResponse(ctx, req, state), err
 		}
-		result.answer = r.answerOrFallback(result, turn, modelTurn.Completion)
+		r.fillEmptyAnswer(&result, turn, modelTurn.Completion)
 		r.recordTurn(&state, &result, modelTurn, nextMessages)
 		if response, finished := r.finishOrRetry(ctx, req, result, modelTurn.Completion.streamed, &state, started, turn); finished {
 			return response, nil
@@ -900,13 +900,13 @@ func (r *Runner) applyPendingModel() {
 	r.pendingModel.CompareAndSwap(p, nil)
 }
 
-func (r *Runner) answerOrFallback(result turnResult, turn int, completion completionOutput) string {
+func (r *Runner) fillEmptyAnswer(result *turnResult, turn int, completion completionOutput) {
 	if !result.done || result.answer != "" || result.toolCallCount != 0 {
-		return result.answer
+		return
 	}
 	reason := emptyAnswerReason(turn, r.settings.MaxTurns, completion.finishReason)
 	r.logger.Warn("model returned empty response after retry", zap.Int("turn", turn), zap.String("reason", reason))
-	return fmt.Sprintf(constants.EmptyModelResponseFormat, reason)
+	result.answer, result.stopReason = fmt.Sprintf(constants.EmptyModelResponseFormat, reason), stopReasonEmptyAnswer
 }
 
 // emptyAnswerReason distinguishes a blank final caused by the turn budget
@@ -1073,6 +1073,7 @@ const (
 	// canned give-up answer reads exactly like a real one, so the ledger has
 	// to say it was not (#539, ADR 0001).
 	stopReasonProviderError = "provider_error"
+	stopReasonEmptyAnswer   = "empty_answer"
 )
 
 // incompleteNotice opens a best-effort answer, so a reader (and the acceptance

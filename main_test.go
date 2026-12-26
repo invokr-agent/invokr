@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/invokr-agent/invokr/config"
 	"github.com/invokr-agent/invokr/constants"
 	"github.com/invokr-agent/invokr/platform/setup"
+	"github.com/invokr-agent/invokr/platform/turn"
 )
 
 func TestLoadStartupConfigRunsSetupBeforeConfigLoad(t *testing.T) {
@@ -134,5 +136,12 @@ func TestPromptTextCannotBroadenStoredProfile(t *testing.T) {
 		if err != nil || cfg.SessionMode != "auto" || len(cfg.Tools.Allowlist) == 0 {
 			t.Fatalf("args=%v lost stored researcher profile: mode=%q tools=%v err=%v", args, cfg.SessionMode, cfg.Tools.Allowlist, err)
 		}
+	}
+}
+
+func TestExitCodeTellsUnfinishedFromFailed(t *testing.T) {
+	unfinished := turn.AgentResponse{StopReason: "step_limit"}.Unfinished()
+	if exitCode(unfinished) != 3 || exitCode(errors.New("boom")) != 1 {
+		t.Fatalf("exit codes = %d, %d", exitCode(unfinished), exitCode(errors.New("boom")))
 	}
 }

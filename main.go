@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/invokr-agent/invokr/platform/version"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"github.com/invokr-agent/invokr/cmd"
 	"github.com/invokr-agent/invokr/config"
 	"github.com/invokr-agent/invokr/platform/setup"
+	"github.com/invokr-agent/invokr/platform/turn"
 )
 
 func main() {
@@ -22,8 +24,16 @@ func main() {
 
 	if err := run(ctx); err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", clients.DescribeError(err))
-		os.Exit(1)
+		os.Exit(exitCode(err))
 	}
+}
+
+// exitCode is 3 for a run that stopped before it finished, 1 for any other failure.
+func exitCode(err error) int {
+	if errors.Is(err, turn.ErrUnfinished) {
+		return 3
+	}
+	return 1
 }
 
 func run(ctx context.Context) (err error) {

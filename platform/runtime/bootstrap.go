@@ -59,6 +59,9 @@ type Options struct {
 	// ModelFlagSet reports that --model was given on the command line, which
 	// makes the model explicit even when a router profile pins one.
 	ModelFlagSet bool
+	// ToolsFlagSet reports that --tools was given: an unknown name there is a
+	// mistake to refuse, while a config may name tools of another machine.
+	ToolsFlagSet bool
 	// ModelOptional lets commands that never send a turn (sessions, index)
 	// start without a served model.
 	ModelOptional bool
@@ -136,6 +139,12 @@ func Bootstrap(app config.AppConfig, opts Options) (*Runtime, error) {
 		agentReg:   loadAgentRegistry(app.Agents.Dir, l), providerContext: providerContext, backgroundContext: backgroundCtx,
 	}
 	toolCaller, promptSyntax := layer.buildToolLayer(approvalBroker)
+	if opts.ToolsFlagSet {
+		if err := checkToolNames(app, toolCaller); err != nil {
+			toolCaller.Close()
+			return nil, closeRuntimeDeps(err, promptHistory, memoryManager, zerfooWorker)
+		}
+	}
 	session, err := agent.NewSession(layer.sessionDeps("", toolCaller, promptSyntax), app)
 	if err != nil {
 		return nil, closeRuntimeDeps(err, promptHistory, memoryManager, zerfooWorker)
@@ -418,6 +427,27 @@ func (d *toolLayerDeps) buildToolLayer(approver *approval.Broker) (*tools.Caller
 		syntax: promptSyntax, app: d.app, agentDefs: d.agentReg,
 	}
 	return caller, promptSyntax
+}
+
+// checkToolNames refuses a --tools name nothing registered. MCP tools load in
+// the background, so the prefix of an enabled server is enough for those.
+func checkToolNames(app config.AppConfig, caller *tools.Caller) error {
+	valid := toolNames(caller.Specs())
+	for name, server := range app.MCP.Servers {
+		if server.Enabled {
+			valid = append(valid, mcpsystem.ToolPrefix(name)+"*")
+		}
+	}
+	slices.Sort(valid)
+	for _, name := range app.Tools.Allowlist {
+		if !slices.ContainsFunc(valid, func(v string) bool {
+			prefix, wild := strings.CutSuffix(v, "*")
+			return v == name || wild && strings.HasPrefix(name, prefix)
+		}) {
+			return fmt.Errorf("--tools: no tool %q here; valid names: %s", name, strings.Join(valid, ", "))
+		}
+	}
+	return nil
 }
 
 func loadAgentRegistry(dir string, l *zap.Logger) agentdef.Registry {

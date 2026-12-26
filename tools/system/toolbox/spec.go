@@ -207,6 +207,19 @@ func loadToolboxTool(pluginDir string, cfg config.ToolboxConfig, logger *zap.Log
 	}, nil
 }
 
+// DeclaredTiers lists the approval tiers the installed toolbox tools raise.
+func DeclaredTiers(cfg config.ToolboxConfig) []string {
+	cfg = cfg.WithDefaults(config.InvokrHomeDir())
+	entries, _ := os.ReadDir(cfg.Dir) // no toolbox declares no tiers
+	var tiers []string
+	for _, entry := range entries {
+		if tool, err := loadToolboxTool(filepath.Join(cfg.Dir, entry.Name()), cfg, zap.NewNop()); err == nil {
+			tiers = append(tiers, tool.Metadata.Policy.Tiers...)
+		}
+	}
+	return tiers
+}
+
 // ValidateToolDir proves a staged tool can be loaded before it replaces a live tool.
 func ValidateToolDir(pluginDir string, cfg config.ToolboxConfig) error {
 	_, err := loadToolboxTool(pluginDir, cfg, zap.NewNop())

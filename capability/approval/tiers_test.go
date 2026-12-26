@@ -19,3 +19,14 @@ func TestEncodePolicyRejectsReservedTiers(t *testing.T) {
 		t.Fatal("deny approved a request")
 	}
 }
+
+func TestCheckTiersRefusesAMisspelledName(t *testing.T) {
+	if err := CheckTiers([]string{"read-only", "tests", "write", "network", "write_workspace", " ", "browser"}, []string{"browser"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tier := range []string{"nonsense", "browser", "Write"} {
+		if err := CheckTiers([]string{"read-only", tier}, nil); err == nil {
+			t.Errorf("%q accepted", tier)
+		}
+	}
+}

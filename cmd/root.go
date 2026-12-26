@@ -99,6 +99,7 @@ func newRootCmd(app config.AppConfig, bootstrap runtimeBootstrap) (*cobra.Comman
 				LogBuffer:    logBuffer,
 				LogView:      logView,
 				ModelFlagSet: cmd.Root().PersistentFlags().Changed("model"),
+				ToolsFlagSet: cmd.Flags().Changed("tools"),
 				// ponytail: only commands that send turns need a model.
 				ModelOptional: !isAgentCommand(cmd) && !hasAncestorNamed(cmd, "exec", "acp"),
 			})

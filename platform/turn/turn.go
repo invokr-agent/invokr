@@ -7,6 +7,7 @@ package turn
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -43,6 +44,17 @@ type TranscriptMessage struct {
 
 type TranscriptResumer interface {
 	ResumeTranscript([]TranscriptMessage) error
+}
+
+// ErrUnfinished marks a run that stopped before the model gave its own answer.
+var ErrUnfinished = errors.New("run not finished")
+
+// Unfinished is nil for a run that ended on its own answer.
+func (r AgentResponse) Unfinished() error {
+	if r.StopReason == "" {
+		return nil
+	}
+	return fmt.Errorf("%w: %s", ErrUnfinished, r.StopReason)
 }
 
 type AgentResponse struct {

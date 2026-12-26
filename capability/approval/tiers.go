@@ -25,6 +25,30 @@ var tierAliases = map[string]string{
 	"read-only": constants.ShellTierReadonly,
 }
 
+// userTiers are the names --allow documents; requestTiers the raw tiers the
+// built-in tools name.
+var (
+	userTiers    = []string{"read-only", "tests", "write", "network"}
+	requestTiers = []string{
+		constants.ShellTierReadonly, constants.ShellTierWrite, constants.ShellTierNetwork,
+		constants.CodeInterpreterTierReadWorkspace, "write_workspace", constants.CodeInterpreterTierCodeExecution, constants.CodeInterpreterTierArtifactWrite, "executes_code",
+		"retrieval_index_write", constants.WebSearchPolicyTier, "publish", "outside_access", "delegate_task", "read_session", "mcp_tool", "tool_enable", "dangerous",
+	}
+)
+
+// CheckTiers refuses a tier no request can carry, so a misspelled --allow is
+// not taken for a grant. declared are the tiers installed toolbox tools raise.
+func CheckTiers(tiers, declared []string) error {
+	known := slices.Concat(userTiers, requestTiers, declared)
+	for _, tier := range tiers {
+		if tier = strings.TrimSpace(tier); tier != "" && !slices.Contains(known, tier) {
+			single := slices.Compact(slices.Sorted(slices.Values(slices.Concat(requestTiers, declared))))
+			return fmt.Errorf("unknown permission %q; use %s, or a single tier: %s", tier, strings.Join(userTiers, ", "), strings.Join(single, ", "))
+		}
+	}
+	return nil
+}
+
 // NewTierPolicy builds the matcher; "read-only" expands to the read-only shell
 // and code-interpreter tiers, "write"/"network" name the shell tiers, and
 // "tests" approves a project's test command alone (see testCommand).

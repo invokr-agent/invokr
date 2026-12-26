@@ -96,7 +96,7 @@ func registerServerTools(registrar core.NativeRegistrar, name string, server con
 }
 
 func dynamicTool(serverName string, server config.MCPServerConfig, tool mcpTool, approver approval.Approver) core.DynamicNativeTool {
-	name := "mcp_" + safeName(serverName) + "_" + safeName(tool.Name)
+	name := ToolPrefix(serverName) + safeName(tool.Name)
 	schema := tool.InputSchema
 	if len(schema) == 0 {
 		schema = map[string]any{"type": "object", "additionalProperties": true}
@@ -473,13 +473,16 @@ func filterTools(tools []mcpTool, server config.MCPServerConfig) []mcpTool {
 func registerErrorTool(registrar core.NativeRegistrar, server string, loadErr error) {
 	core.Register(registrar, core.Tool[map[string]any]{
 		Spec: core.ToolSpec{
-			Name: "mcp_" + safeName(server) + "_error", Description: "Reports MCP server load failure.",
+			Name: ToolPrefix(server) + "error", Description: "Reports MCP server load failure.",
 			Parameters: map[string]any{"type": "object", "additionalProperties": false},
 			Metadata:   core.NativeMetadata("mcp", []string{"mcp_tool"}, constants.ApprovalPolicyAuto, core.ToolCapabilities{}),
 		},
 		Execute: func(context.Context, map[string]any) (string, error) { return "", loadErr },
 	})
 }
+
+// ToolPrefix starts the name of every tool that server provides.
+func ToolPrefix(server string) string { return "mcp_" + safeName(server) + "_" }
 
 func safeName(name string) string {
 	return strings.Join(strings.FieldsFunc(strings.ToLower(name), func(r rune) bool {

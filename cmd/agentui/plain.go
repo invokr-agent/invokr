@@ -2,12 +2,15 @@ package agentui
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"fmt"
 	"io"
 	"strings"
 	"sync"
 
+	"github.com/antonikliment/tuikit"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/invokr-agent/invokr/capability/approval"
 	"github.com/invokr-agent/invokr/platform/events"
 	"github.com/invokr-agent/invokr/platform/turn"
@@ -39,6 +42,7 @@ func runPlainWithCommands(ctx context.Context, session turn.Session, commands Co
 
 	scanner := bufio.NewScanner(in)
 	scanned := make(chan bool, 1)
+	var unfinished error // the pipe is read to its end, then the exit code tells
 	for {
 		go func() { scanned <- scanner.Scan() }()
 		var ok bool
@@ -48,7 +52,7 @@ func runPlainWithCommands(ctx context.Context, session turn.Session, commands Co
 		case ok = <-scanned:
 		}
 		if !ok {
-			return scanner.Err()
+			return cmp.Or(scanner.Err(), unfinished)
 		}
 		text := strings.TrimSpace(scanner.Text())
 
@@ -59,7 +63,7 @@ func runPlainWithCommands(ctx context.Context, session turn.Session, commands Co
 
 		handled, exit := handlePlainLocalCommandWithBackend(ctx, out, session, commands, text)
 		if exit {
-			return nil
+			return unfinished
 		}
 		if handled {
 			continue
@@ -70,6 +74,7 @@ func runPlainWithCommands(ctx context.Context, session turn.Session, commands Co
 		if err != nil {
 			return err
 		}
+		unfinished = cmp.Or(resp.Unfinished(), unfinished)
 		renderer.finish(resp)
 	}
 }
@@ -190,6 +195,9 @@ var plainWriteMu sync.Mutex
 func writePlain(w io.Writer, args ...any) {
 	plainWriteMu.Lock()
 	defer plainWriteMu.Unlock()
-	//nolint:errcheck
-	fmt.Fprint(w, args...)
+	text := fmt.Sprint(args...)
+	if !tuikit.ColorEnabled(w) {
+		text = ansi.Strip(text)
+	}
+	_, _ = io.WriteString(w, text)
 }
