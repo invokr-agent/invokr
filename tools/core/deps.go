@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"github.com/invokr-agent/invokr/capability/agentdef"
 	"github.com/invokr-agent/invokr/capability/approval"
 	"github.com/invokr-agent/invokr/capability/memory"
@@ -38,6 +39,9 @@ type SubagentResult struct {
 	Usage      turn.TokenUsage `json:"usage"`
 }
 
+// ErrNameTaken is why a server or toolbox tool gives way to an existing one.
+var ErrNameTaken = errors.New("another tool already has this name")
+
 type CallerDeps struct {
 	App          config.AppConfig
 	Memory       memory.Manager
@@ -49,4 +53,6 @@ type CallerDeps struct {
 	Policy       *approval.Policy
 	// Nil when the agents directory is absent or empty.
 	AgentDefs agentdef.Registry
+	// Skips tells the user which servers and tools were left out.
+	Skips *events.Skips
 }

@@ -85,6 +85,7 @@ type Services struct {
 	NewAgentSession func() (Services, error)
 	Commands        CommandBackend
 	Grants          *approval.Store
+	Skips           *events.Skips
 	// ServerProblem describes why the start-up probe of the model server
 	// failed, or that it does not list the model, in user words; empty when all
 	// is well. The run still starts, so a server that comes up a moment later
@@ -130,13 +131,14 @@ func Bootstrap(app config.AppConfig, opts Options) (*Runtime, error) {
 		return nil, err
 	}
 	eventDispatcher.Register(memory.NewEventHandler(memoryManager))
-	skillManager := skills.NewManagerFromConfig(app, l.Named("skills"))
+	skips := &events.Skips{}
+	skillManager := skills.NewManagerFromConfig(app, l.Named("skills"), skips.Report)
 	layer := toolLayerDeps{
 		policy: opts.Policy,
 		app:    app, logger: l, provider: provider, dispatcher: eventDispatcher,
 		mem: memoryManager, embeddings: embeddingProvider, skills: skillManager,
 		recallGate: newRecallGate(app, provider, memoryManager, eventDispatcher, l),
-		agentReg:   loadAgentRegistry(app.Agents.Dir, l), providerContext: providerContext, backgroundContext: backgroundCtx,
+		agentReg:   loadAgentRegistry(app.Agents.Dir, l, skips), skips: skips, providerContext: providerContext, backgroundContext: backgroundCtx,
 	}
 	toolCaller, promptSyntax := layer.buildToolLayer(approvalBroker)
 	if opts.ToolsFlagSet {
@@ -157,7 +159,7 @@ func Bootstrap(app config.AppConfig, opts Options) (*Runtime, error) {
 		Logs: opts.LogBuffer, LogView: opts.LogView, NewChatSession: newChatSession,
 		Commands:      layer.commandService(session.SessionID(), memoryManager, newChatSession),
 		Grants:        newStandingGrants(backgroundCtx, app, session, eventDispatcher, l, opts.Policy),
-		ServerProblem: serverProblem,
+		ServerProblem: serverProblem, Skips: skips,
 	}
 	services.NewAgentSession = func() (Services, error) {
 		freshLayer, next := layer, services
@@ -396,6 +398,7 @@ type toolLayerDeps struct {
 	embeddings        core.EmbeddingProvider
 	skills            skills.Manager
 	agentReg          agentdef.Registry
+	skips             *events.Skips
 	caller            *tools.Caller
 	providerContext   *agent.ProviderContext
 	recallGate        agentprompt.RecallGate
@@ -415,11 +418,11 @@ func (d *toolLayerDeps) buildToolLayer(approver *approval.Broker) (*tools.Caller
 		core.CallerDeps{
 			Policy: approver.Policy,
 			App:    d.app, Memory: d.mem, Embeddings: d.embeddings, Subagents: subagents,
-			SkillManager: d.skills, Dispatcher: d.dispatcher, Approver: approver, AgentDefs: d.agentReg,
+			SkillManager: d.skills, Dispatcher: d.dispatcher, Approver: approver, AgentDefs: d.agentReg, Skips: d.skips,
 		},
 		d.logger.Named("tools"),
 	)
-	logUnknownAgentTools(d.logger, d.agentReg, caller)
+	logUnknownAgentTools(d.logger, d.agentReg, caller, d.skips)
 	d.caller = caller
 	promptSyntax := syntax.NewTaggedJSONSyntax()
 	*subagents = subagentRunner{
@@ -450,10 +453,11 @@ func checkToolNames(app config.AppConfig, caller *tools.Caller) error {
 	return nil
 }
 
-func loadAgentRegistry(dir string, l *zap.Logger) agentdef.Registry {
+func loadAgentRegistry(dir string, l *zap.Logger, skips *events.Skips) agentdef.Registry {
 	reg, err := agentdef.NewRegistryFromDir(dir)
 	if err != nil {
 		l.Warn("agent definitions load error", zap.Error(err))
+		skips.Report("all custom agents", err)
 		return agentdef.EmptyRegistry()
 	}
 	return reg
@@ -461,7 +465,7 @@ func loadAgentRegistry(dir string, l *zap.Logger) agentdef.Registry {
 
 // logUnknownAgentTools performs a best-effort startup audit of agent definition
 // tool allowlists against the static tool set. Advisory only; never fatal.
-func logUnknownAgentTools(l *zap.Logger, reg agentdef.Registry, caller *tools.Caller) {
+func logUnknownAgentTools(l *zap.Logger, reg agentdef.Registry, caller *tools.Caller, skips *events.Skips) {
 	live := toolNames(caller.Specs())
 	for _, name := range reg.Names() {
 		d, _ := reg.Get(name)
@@ -472,6 +476,9 @@ func logUnknownAgentTools(l *zap.Logger, reg agentdef.Registry, caller *tools.Ca
 			if !slices.Contains(live, tool) {
 				l.Warn("agent definition references unregistered tool",
 					zap.String("agent", name), zap.String("tool", tool))
+				if !strings.HasPrefix(tool, "mcp_") { // those load in the background
+					skips.Report(fmt.Sprintf("agent %q", name), fmt.Errorf("it names the unknown tool %q", tool))
+				}
 			}
 		}
 	}

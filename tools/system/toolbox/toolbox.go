@@ -109,6 +109,7 @@ func (h *refreshHandler) refresh(force bool) {
 	skipped := h.registrar.ReplaceNativeToolsBySource(source, tools)
 	for _, name := range skipped {
 		h.logger.Warn("toolbox tool ignored in favor of native tool", zap.String("name", name))
+		h.deps.Skips.Report(fmt.Sprintf("toolbox tool %q", name), core.ErrNameTaken)
 	}
 	h.lastDir = dir
 	h.lastScan = now
@@ -141,6 +142,9 @@ func LoadToolboxTools(logger *zap.Logger, deps core.CallerDeps) []core.DynamicNa
 	// registering the tools only teaches the model to keep retrying them.
 	if !sandboxAvailableFn() && !cfg.AllowUnsandboxed {
 		logger.Warn("skipping toolbox tool registration: namespace sandboxing is unavailable on this platform; set INVOKR_TOOLBOX_ALLOW_UNSANDBOXED=1 to run unsandboxed (not recommended)")
+		if len(DeclaredTiers(cfg)) > 0 { // there is a tool to miss
+			deps.Skips.Report("all toolbox tools", errors.New("no namespace sandbox on this system; INVOKR_TOOLBOX_ALLOW_UNSANDBOXED=1 runs them without one"))
+		}
 		return tools
 	}
 
@@ -183,6 +187,7 @@ func loadDynamicToolboxTool(entry os.DirEntry, cfg config.ToolboxConfig, deps co
 	}
 	if err != nil {
 		logger.Warn("skipping toolbox tool", zap.String("dir", pluginDir), zap.Error(err))
+		deps.Skips.Report(fmt.Sprintf("toolbox tool %q", entry.Name()), err)
 		return core.DynamicNativeTool{}, false
 	}
 	tool.allowHiddenPaths = deps.App.Workspace.AllowHiddenPaths

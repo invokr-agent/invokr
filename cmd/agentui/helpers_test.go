@@ -14,11 +14,11 @@ func newModel(ctx context.Context, session turn.Session, toolEvents *toolEventQu
 }
 
 func runPlain(ctx context.Context, session turn.Session, eventBus events.Bus, in io.Reader, out io.Writer, errOut io.Writer) error {
-	return runPlainWithCommands(ctx, session, nil, nil, nil, eventBus, in, out, errOut)
+	return runPlainWithCommands(ctx, session, nil, nil, nil, eventBus, in, out, errOut, nil)
 }
 
 func runPlainWithApprovals(ctx context.Context, session turn.Session, approvals *approval.Broker, eventBus events.Bus, in io.Reader, out io.Writer, errOut io.Writer) error {
-	return runPlainWithCommands(ctx, session, nil, approvals, nil, eventBus, in, out, errOut)
+	return runPlainWithCommands(ctx, session, nil, approvals, nil, eventBus, in, out, errOut, nil)
 }
 
 func handlePlainLocalCommand(out io.Writer, session turn.Session, text string) (handled bool, exit bool) {

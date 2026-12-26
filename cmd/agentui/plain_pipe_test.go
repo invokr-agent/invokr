@@ -36,3 +36,15 @@ func TestPipedPromptsArePlainTextAndReportAnUnfinishedRun(t *testing.T) {
 		t.Fatalf("piped output = %q, want the text without control codes", text)
 	}
 }
+
+func TestPipedRunShowsWhatWasSkipped(t *testing.T) {
+	var out, errOut bytes.Buffer
+	skips := &events.Skips{}
+	skips.Report(`skill "a"`, errors.New("no description"))
+	if err := runPlainWithCommands(context.Background(), &fakeSession{}, nil, approval.NewBroker(), nil, events.NewOrderedDispatcher(nil), strings.NewReader(""), &out, &errOut, skips); err != nil {
+		t.Fatal(err)
+	}
+	if text := out.String() + errOut.String(); strings.Count(text, `skipped skill "a": no description`) != 1 {
+		t.Fatalf("output = %q", text)
+	}
+}

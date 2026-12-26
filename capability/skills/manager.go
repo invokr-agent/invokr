@@ -25,12 +25,19 @@ type FilesystemManager struct {
 	mu           sync.Mutex
 	cachedSkills []Skill
 	cacheLoaded  bool
+	skipped      func(what string, why error)
 }
 
-func NewManagerFromConfig(app config.AppConfig, logger *zap.Logger) Manager {
+// NewManagerFromConfig builds the manager; skipped, when given, hears of each
+// skill that does not load.
+func NewManagerFromConfig(app config.AppConfig, logger *zap.Logger, skipped ...func(what string, why error)) Manager {
 	app = app.WithDefaults()
 	logger = cmp.Or(logger, zap.NewNop())
-	return &FilesystemManager{dir: app.Skills.Dir, logger: logger}
+	m := &FilesystemManager{dir: app.Skills.Dir, logger: logger, skipped: func(string, error) {}}
+	if len(skipped) > 0 {
+		m.skipped = skipped[0]
+	}
+	return m
 }
 
 // Invalidate drops the cached skill list so the next Specs/Load re-scans disk.
@@ -137,6 +144,7 @@ func (m *FilesystemManager) load(ctx context.Context) ([]Skill, error) {
 		skill, err := ParseSkillFile(path, entry.Name())
 		if err != nil {
 			m.logger.Warn("skipping skill", zap.String("path", path), zap.Error(err))
+			m.skipped(fmt.Sprintf("skill %q", entry.Name()), err)
 			continue
 		}
 		// The directory is the skill's identity: install and remove key on it,

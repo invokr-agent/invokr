@@ -72,14 +72,15 @@ type callResult struct {
 func RegisterMCPTools(registrar core.NativeRegistrar, deps core.CallerDeps, logger *zap.Logger) {
 	for name, server := range deps.App.MCP.Servers {
 		if server.Enabled {
-			go registerServerTools(registrar, name, server, deps.Approver, logger)
+			go registerServerTools(registrar, name, server, deps, logger)
 		}
 	}
 }
 
-func registerServerTools(registrar core.NativeRegistrar, name string, server config.MCPServerConfig, approver approval.Approver, logger *zap.Logger) {
+func registerServerTools(registrar core.NativeRegistrar, name string, server config.MCPServerConfig, deps core.CallerDeps, logger *zap.Logger) {
 	tools, err := loadServerTools(context.Background(), name, server)
 	if err != nil {
+		deps.Skips.Report(fmt.Sprintf("MCP server %q", name), err)
 		if server.Required {
 			registerErrorTool(registrar, name, err)
 		} else {
@@ -88,10 +89,11 @@ func registerServerTools(registrar core.NativeRegistrar, name string, server con
 		return
 	}
 	dynamic := core.MapSlice(filterTools(tools, server), func(tool mcpTool) core.DynamicNativeTool {
-		return dynamicTool(name, server, tool, approver)
+		return dynamicTool(name, server, tool, deps.Approver)
 	})
 	for _, skippedName := range registrar.ReplaceNativeToolsBySource(sourcePrefix+name, dynamic) {
 		logger.Warn("MCP tool ignored in favor of native tool", zap.String("name", skippedName))
+		deps.Skips.Report(fmt.Sprintf("MCP tool %q", skippedName), core.ErrNameTaken)
 	}
 }
 

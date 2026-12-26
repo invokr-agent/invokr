@@ -16,7 +16,7 @@ import (
 	"github.com/invokr-agent/invokr/platform/turn"
 )
 
-func runPlainWithCommands(ctx context.Context, session turn.Session, commands CommandBackend, approvals *approval.Broker, grants *approval.Store, eventBus events.Bus, in io.Reader, out io.Writer, errOut io.Writer) error {
+func runPlainWithCommands(ctx context.Context, session turn.Session, commands CommandBackend, approvals *approval.Broker, grants *approval.Store, eventBus events.Bus, in io.Reader, out io.Writer, errOut io.Writer, skips *events.Skips) error {
 	// Nothing can answer an approval prompt when stdin is a pipe, so a request
 	// is approved only by a standing grant and otherwise auto-denied with a
 	// notice. Left undrained the broker blocks the turn forever.
@@ -32,6 +32,7 @@ func runPlainWithCommands(ctx context.Context, session turn.Session, commands Co
 	renderer := plainResponseRenderer{out: out, errOut: errOut}
 	unregister := registerToolEvents(eventBus, session, renderer.handleEvent, nil)
 	defer unregister()
+	skips.Attach(noticeTo(ctx, eventBus, session))
 	defer context.AfterFunc(ctx, func() {
 		if input, ok := in.(io.Closer); ok {
 			_ = input.Close()

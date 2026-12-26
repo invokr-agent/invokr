@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -182,15 +183,19 @@ name: bad
 Missing description.
 `)
 
+	var skipped []string
 	manager := NewManagerFromConfig(config.AppConfig{
 		Skills: config.SkillsConfig{Dir: root},
-	}, zap.NewNop())
+	}, zap.NewNop(), func(what string, why error) { skipped = append(skipped, what+": "+why.Error()) })
 	specs, err := manager.Specs(context.Background())
 	if err != nil {
 		t.Fatalf("Specs() error = %v", err)
 	}
 	if len(specs) != 0 {
 		t.Fatalf("expected invalid skill skipped, got %#v", specs)
+	}
+	if len(skipped) != 1 || !strings.HasPrefix(skipped[0], `skill "bad": `) {
+		t.Fatalf("skipped = %q", skipped)
 	}
 }
 

@@ -75,3 +75,16 @@ func TestToolsFlagIsMarkedForTheNameCheck(t *testing.T) {
 		}
 	}
 }
+
+func TestExecShowsWhatWasSkippedOutsideTheAnswer(t *testing.T) {
+	session := &cutShortExecSession{execFakeSession{id: "s"}, turn.AgentResponse{Message: "answer"}}
+	services := runtime.Services{App: config.AppConfig{Memory: config.MemoryConfig{Dir: t.TempDir()}}.WithDefaults(), Events: events.NewOrderedDispatcher(nil), Approvals: approval.NewBroker(), Session: session, Skips: &events.Skips{}}
+	services.Skips.Report(`skill "a"`, errors.New("no description"))
+	var out, errOut bytes.Buffer
+	if err := runExecPrompt(context.Background(), services, &out, &errOut, "go", execOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "answer\n" || strings.Count(errOut.String(), `skipped skill "a": no description`) != 1 {
+		t.Fatalf("stdout = %q, stderr = %q", out.String(), errOut.String())
+	}
+}

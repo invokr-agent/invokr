@@ -160,6 +160,8 @@ func runExecPrompt(ctx context.Context, s runtime.Services, out io.Writer, errOu
 	sessionID := s.Session.SessionID()
 	stopEvents := registerExecEvents(s.Events, out, errOut, sessionID, opts.jsonOutput)
 	defer stopEvents()
+	s.Skips.Attach(func(text string) { events.Notice(ctx, s.Events, sessionID, "", text) })
+	defer s.Skips.Attach(nil)
 	if opts.allowAll {
 		_, _ = fmt.Fprintln(errOut, newRenderer(errOut).danger("WARNING: --allow-all enables unattended arbitrary tool execution"))
 	}

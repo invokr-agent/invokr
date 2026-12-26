@@ -26,7 +26,9 @@ var ErrNewSession = errors.New("new session requested")
 type Params struct {
 	// ServerNotice is shown at the top of a fresh transcript when the model
 	// server did not answer the start-up probe or does not list the model.
-	ServerNotice  string
+	ServerNotice string
+	// Skips are the servers, tools, skills and agents start-up left out.
+	Skips         *events.Skips
 	Session       turn.Session
 	Commands      CommandBackend
 	EventBus      events.Bus
@@ -73,8 +75,9 @@ func Run(ctx context.Context, p Params) error {
 		return err
 	}
 
+	defer p.Skips.Attach(nil)
 	if !fsutil.IsTerminal(p.In) {
-		return runPlainWithCommands(ctx, p.Session, p.Commands, p.Approvals, p.Grants, p.EventBus, p.In, p.Out, p.ErrOut)
+		return runPlainWithCommands(ctx, p.Session, p.Commands, p.Approvals, p.Grants, p.EventBus, p.In, p.Out, p.ErrOut, p.Skips)
 	}
 
 	toolEvents := newToolEventQueue()
@@ -125,6 +128,7 @@ func Run(ctx context.Context, p Params) error {
 		program.Send(toolEventsReadyMsg{})
 	})
 	defer unregister()
+	go p.Skips.Attach(noticeTo(ctx, p.EventBus, p.Session)) // waits for the program to run
 	finalModel, err := program.Run()
 	if err != nil {
 		return err
@@ -133,6 +137,15 @@ func Run(ctx context.Context, p Params) error {
 		return got.err
 	}
 	return nil
+}
+
+// noticeTo shows a text as a notice of session.
+func noticeTo(ctx context.Context, bus events.Bus, session turn.Session) func(string) {
+	sessionID := ""
+	if identified, ok := session.(turn.IdentifiedSession); ok {
+		sessionID = identified.SessionID()
+	}
+	return func(text string) { events.Notice(ctx, bus, sessionID, "", text) }
 }
 
 // A session without the hook (ACP, exec, jobs) keeps the best-effort wrap-up.

@@ -245,6 +245,13 @@ Shell commands do not inherit the host environment: they see only `PATH`,
 host secrets (e.g. `OPENAI_API_KEY`) stay invisible. Set `"isolate_env": false`
 (or `INVOKR_SHELL_ISOLATE_ENV=false`) to restore full inheritance.
 
+## Skipped servers and tools
+
+An MCP server that does not start, a toolbox tool, skill or agent definition
+that does not load, and a tool whose name is already taken are left out. The
+agent, `invokr exec` (on stderr) and piped prompts say so once per start, with
+the reason: `skipped MCP server "files": …`.
+
 ## Dynamic toolbox tools
 
 Toolbox tools are auto-discovered from `toolbox/*` using HAMR-style specs.
