@@ -4,7 +4,7 @@ import "time"
 
 const (
 	DefaultProviderBaseURL = "http://localhost:8080"
-	// DefaultAnthropicModel seeds the Anthropic profile a fresh setup writes.
+	// DefaultAnthropicModel seeds the profile `invokr provider install anthropic` writes.
 	// Haiku is the cheap, fast tier, which suits a default someone lands on
 	// without choosing it. It is a starting point, not a pin: "invokr config
 	// profiles" shows it and the config file is the place to change it.

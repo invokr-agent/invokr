@@ -163,8 +163,8 @@ func TestEnsureAtDefaultConfigUsesExplicitHomeInsteadOfInvokrHomeEnv(t *testing.
 	}
 
 	cfg := readConfig(t, result.ConfigPath)
-	if cfg.Memory.Dir != filepath.Join(selectedHome) {
-		t.Fatalf("expected memory dir under selected home, got %q", cfg.Memory.Dir)
+	if cfg.Memory.Dir != "" {
+		t.Fatalf("setup froze the default memory dir %q", cfg.Memory.Dir)
 	}
 }
 
@@ -256,8 +256,8 @@ func TestRunQuestionnaireUsesDisplayedDefaults(t *testing.T) {
 	if cfg.Provider.BaseURL != constants.DefaultProviderBaseURL {
 		t.Fatalf("expected config base URL %q, got %q", constants.DefaultProviderBaseURL, cfg.Provider.BaseURL)
 	}
-	if cfg.Memory.Dir != filepath.Join(wantHome) {
-		t.Fatalf("expected memory dir under selected home, got %q", cfg.Memory.Dir)
+	if cfg.Memory.Dir != "" {
+		t.Fatalf("setup froze the default memory dir %q", cfg.Memory.Dir)
 	}
 }
 
@@ -307,8 +307,8 @@ func TestRunQuestionnaireUsesCustomAnswers(t *testing.T) {
 	if cfg.Provider.BaseURL != "http://llm.local:9090" {
 		t.Fatalf("expected config base URL, got %q", cfg.Provider.BaseURL)
 	}
-	if cfg.Memory.Dir != filepath.Join(home) {
-		t.Fatalf("expected memory dir under selected home, got %q", cfg.Memory.Dir)
+	if cfg.Memory.Dir != "" {
+		t.Fatalf("setup froze the default memory dir %q", cfg.Memory.Dir)
 	}
 }
 
@@ -327,8 +327,8 @@ func TestEnsureConfiguredUpdatesProviderBaseURL(t *testing.T) {
 	if !cfg.Memory.Zerfoo.Enabled {
 		t.Fatal("expected built-in memory enabled in config")
 	}
-	if cfg.Memory.Dir != filepath.Join(home) {
-		t.Fatalf("expected memory dir under configured home, got %q", cfg.Memory.Dir)
+	if cfg.Memory.Dir != "" {
+		t.Fatalf("setup froze the default memory dir %q", cfg.Memory.Dir)
 	}
 }
 
@@ -561,5 +561,34 @@ func TestUnreachableHubIsOneLine(t *testing.T) {
 	installHubSkills(t.TempDir(), &out)
 	if text := out.String(); strings.Count(text, "\n") != 1 || !strings.Contains(text, "/skills install") {
 		t.Fatalf("want one line naming the later command, got:\n%s", text)
+	}
+}
+
+func TestSetupWritesOnlyTheAnswers(t *testing.T) {
+	home := t.TempDir()
+	path := PathsFor(home).ConfigPath
+	for _, step := range []struct {
+		answers Answers
+		want    string
+	}{
+		{Answers{ProviderBaseURL: "http://a:1", Model: "m"}, `{"provider":{"base_url":"http://a:1","model":"m"}}`},
+		{Answers{ProviderBaseURL: "http://b:1", MemoryEnabled: true, OutsideReads: true, SyntaxTheme: "monokai"},
+			`{"memory":{"zerfoo":{"enabled":true}},"provider":{"base_url":"http://b:1"},"ui":{"syntax_theme":"monokai"},"workspace":{"reads":"ask"}}`},
+		{Answers{ProviderBaseURL: "http://b:1"}, `{"memory":{"zerfoo":{"enabled":false}},"provider":{"base_url":"http://b:1"},"workspace":{"reads":"workspace"}}`},
+	} {
+		if _, err := EnsureConfigured(home, step.answers); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got bytes.Buffer
+		if err := json.Compact(&got, data); err != nil {
+			t.Fatal(err)
+		}
+		if got.String() != step.want {
+			t.Fatalf("config = %s\nwant     %s", got.String(), step.want)
+		}
 	}
 }

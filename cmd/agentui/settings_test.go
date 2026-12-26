@@ -141,6 +141,31 @@ func TestSettingsSetupReadsFileNotEnv(t *testing.T) {
 	}
 }
 
+// The tab shows and edits the address requests go to, not a stale second copy.
+func TestSettingsSetupEditsTheServerInUse(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("INVOKR_HOME", home)
+	file := `{"provider":{"base_url":"http://stale:1","router":{"active":"local","providers":{"local":{"type":"openai-compatible","base_url":"http://used:1"}},"profiles":{"local":{"provider":"local","model":"m"}}}}}`
+	if err := os.WriteFile(filepath.Join(home, "config.json"), []byte(file), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := newTestModelWithHiddenLogs()
+	m.width, m.height = 120, 40
+	m.setupSettings()
+	if got := m.settings.setup; got.baseURL != "http://used:1" || got.model != "m" {
+		t.Fatalf("setup draft = %+v, want the server in use", got)
+	}
+	m.settings.setup.baseURL, m.settings.setup.save = "http://new:1", true
+	m.saveSettingsTab(setupTab)
+	cfg, err := config.LoadDefaultFileWithProfile("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Provider.Router.Providers["local"].BaseURL; got != "http://new:1" {
+		t.Fatalf("server after the save = %q, want the saved one", got)
+	}
+}
+
 func TestSettingsResetToolTemplatesWithoutSavingConfig(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("INVOKR_HOME", home)

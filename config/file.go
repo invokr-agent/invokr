@@ -56,7 +56,9 @@ func resolveLoadedConfig(cfg AppConfig, profile string) (AppConfig, error) {
 			return AppConfig{}, err
 		}
 	}
-	return cfg.withEnv(), nil
+	cfg = cfg.withEnv()
+	cfg.Provider = cfg.Provider.resolveRouter()
+	return cfg, nil
 }
 
 // EnsureRouterProvider adds a provider definition and its model profile to the
@@ -70,12 +72,16 @@ func EnsureRouterProvider(path, providerID, providerType, model string) error {
 		provider := childMap(raw, "provider")
 		router, _ := provider["router"].(map[string]any)
 		if router == nil {
-			router = seedRouterTable(provider)
+			router = seedRouterTable()
 			provider["router"] = router
 		}
 		providers := childMap(router, "providers")
 		if _, ok := providers[providerID]; !ok {
-			providers[providerID] = map[string]any{"type": providerType}
+			definition := map[string]any{"type": providerType}
+			if providerType == "anthropic" {
+				definition["api_key_env"] = "ANTHROPIC_API_KEY"
+			}
+			providers[providerID] = definition
 		}
 		profiles := childMap(router, "profiles")
 		if _, ok := profiles[providerID]; !ok && model != "" {
@@ -94,23 +100,16 @@ func childMap(parent map[string]any, key string) map[string]any {
 	return child
 }
 
-// seedRouterTable builds the initial router table from the single-provider
-// settings already in the file, so the setup that was working keeps working and
-// stays selected.
-func seedRouterTable(provider map[string]any) map[string]any {
-	baseURL, _ := provider["base_url"].(string)
-	baseURL = cmp.Or(baseURL, constants.DefaultProviderBaseURL)
-	model, _ := provider["model"].(string)
+// seedRouterTable builds the initial router table around the single-provider
+// settings already in the file: its "local" entries name no address or model,
+// so they keep using provider.base_url and provider.model.
+func seedRouterTable() map[string]any {
 	return map[string]any{
 		"active": "local",
 		"providers": map[string]any{
-			"local": map[string]any{
-				"type": "openai-compatible", "base_url": baseURL, "options": map[string]any{"metadata_path": "/props"},
-			},
+			"local": map[string]any{"type": "openai-compatible", "options": map[string]any{"metadata_path": "/props"}},
 		},
-		"profiles": map[string]any{
-			"local": map[string]any{"provider": "local", "model": model},
-		},
+		"profiles": map[string]any{"local": map[string]any{"provider": "local"}},
 	}
 }
 
@@ -141,7 +140,7 @@ func editRouterTable(path string, edit func(raw, router map[string]any) error) e
 		}
 		router, _ := provider["router"].(map[string]any)
 		if router == nil {
-			return fmt.Errorf("config %s defines no provider.router table", path)
+			return fmt.Errorf("config %s defines no provider.router table; `invokr provider install` adds one", path)
 		}
 		return edit(raw, router)
 	})
@@ -171,21 +170,99 @@ func SetActiveProfile(path, profile string) error {
 	})
 }
 
-// SetSetupFields patches the three settings the TUI's Setup tab edits —
-// provider.base_url, provider.model and memory.zerfoo.enabled — into the raw
-// config file, leaving every other key as the user wrote it.
+// SetSetupFields patches the address, the model and the memory switch into the
+// raw config file, leaving every other key as the user wrote it. Defaults the
+// file does not mention stay out of it, so a later default still arrives.
 func SetSetupFields(path, baseURL, model string, memory bool) error {
 	return editRawConfig(path, true, func(raw map[string]any) error {
-		provider := childMap(raw, "provider")
-		provider["base_url"], provider["model"] = baseURL, model
-		childMap(childMap(raw, "memory"), "zerfoo")["enabled"] = memory
+		data, err := json.Marshal(raw)
+		if err != nil {
+			return err
+		}
+		var cfg AppConfig
+		if err := json.Unmarshal(data, &cfg); err != nil {
+			return fmt.Errorf("parse config %s: %w", path, err)
+		}
+		setServer(childMap(raw, "provider"), cfg.Provider.Router, baseURL, model)
+		if memory != cfg.Memory.Zerfoo.Enabled {
+			childMap(childMap(raw, "memory"), "zerfoo")["enabled"] = memory
+		}
 		return nil
 	})
 }
 
+// setServer writes the address and model where requests take them from. The
+// selected entry's own copy moves up into provider, which leaves one place for
+// it, unless another entry already uses the values there.
+func setServer(provider map[string]any, router RouterConfig, baseURL, model string) {
+	providerID, profileID := router.selected()
+	addressShared := false
+	for id, p := range router.Providers {
+		addressShared = addressShared || id != providerID && p.compatible() && p.BaseURL == ""
+	}
+	setOnce(provider, routerEntry(provider, "providers", providerID), "base_url", baseURL, addressShared)
+
+	profile := routerEntry(provider, "profiles", profileID)
+	if router.hosted(profileID) {
+		if model != "" && profile != nil { // it has no list to pick a model from
+			profile["model"] = model
+		}
+		return
+	}
+	modelShared := false
+	for id, p := range router.Profiles {
+		modelShared = modelShared || id != profileID && !router.hosted(id) && p.Model == ""
+	}
+	setOnce(provider, profile, "model", model, modelShared)
+}
+
+func (c RouterConfig) hosted(profile string) bool {
+	p, ok := c.Profiles[profile]
+	return ok && !c.Providers[p.Provider].compatible()
+}
+
+func routerEntry(provider map[string]any, table, id string) map[string]any {
+	router, _ := provider["router"].(map[string]any)
+	entries, _ := router[table].(map[string]any)
+	entry, _ := entries[id].(map[string]any)
+	return entry
+}
+
+func setOnce(provider, entry map[string]any, key, value string, keepInEntry bool) {
+	target := provider
+	if keepInEntry && entry != nil {
+		target = entry
+	} else {
+		delete(entry, key)
+	}
+	if target[key] = value; value == "" {
+		delete(target, key)
+	}
+}
+
 func SetWorkspaceReads(path, reads string) error {
 	return editRawConfig(path, true, func(raw map[string]any) error {
-		childMap(raw, "workspace")["reads"] = reads
+		workspace := childMap(raw, "workspace")
+		if workspace["reads"] != nil || reads != ReadsWorkspace {
+			workspace["reads"] = reads
+		}
+		if len(workspace) == 0 {
+			delete(raw, "workspace")
+		}
+		return nil
+	})
+}
+
+// SetSyntaxTheme stores the theme for fenced code; "" goes back to the default.
+func SetSyntaxTheme(path, theme string) error {
+	return editRawConfig(path, true, func(raw map[string]any) error {
+		ui := childMap(raw, "ui")
+		if ui["syntax_theme"] = theme; theme == "" {
+			delete(ui, "syntax_theme")
+		}
+		if len(ui) == 0 {
+			delete(raw, "ui")
+		}
 		return nil
 	})
 }

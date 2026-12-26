@@ -39,8 +39,8 @@ func TestLoadStartupConfigRunsSetupBeforeConfigLoad(t *testing.T) {
 	if stored.Provider.BaseURL != constants.DefaultProviderBaseURL {
 		t.Fatalf("expected non-interactive startup config to keep default base URL, got %q", stored.Provider.BaseURL)
 	}
-	if stored.Memory.Dir != home {
-		t.Fatalf("expected startup config memory dir under INVOKR_HOME, got %q", stored.Memory.Dir)
+	if cfg.Memory.Dir != home || stored.Memory.Dir != "" {
+		t.Fatalf("memory dir = %q (stored %q), want it under INVOKR_HOME and not stored", cfg.Memory.Dir, stored.Memory.Dir)
 	}
 }
 

@@ -88,6 +88,11 @@ func newProviderKeyCmd() *cobra.Command {
 				return fmt.Errorf("no key on stdin")
 			}
 			path := config.DefaultConfigPath()
+			if model := defaultProviderModels[args[0]]; model != "" {
+				if err := config.EnsureRouterProvider(path, args[0], args[0], model); err != nil {
+					return err
+				}
+			}
 			if err := config.SetProviderAPIKey(path, args[0], key); err != nil {
 				return err
 			}
@@ -108,7 +113,7 @@ func newProviderInstallCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:       "install [type]",
 		Short:     "Download a provider process and store its API key",
-		Long:      "Downloads go-inference-router-provider-<type> from the signed release\nregistry, then prompts for the provider's API key and stores it in the\nconfig.\n\nNo Go toolchain is needed. The manifest is verified against the release\nsigning key, the download must match the size and SHA-256 it names, and\nthe digest is checked again every time the provider is launched. The\nbinary lands in the router's cache, not on PATH.\n\nThe newest stable release is installed: the registry describes the\ncurrent release's artifacts, and compatibility is carried by the\nprotocol the binary speaks rather than by matching version numbers.\n\nOn a terminal, the provider type and key are prompted for when not supplied.\nWithout a terminal only the install runs, so scripts stay non-interactive;\nuse 'invokr provider set-key' to store a key from a pipe.",
+		Long:      "Downloads go-inference-router-provider-<type> from the signed release\nregistry, then prompts for the provider's API key and stores it in the\nconfig.\n\nNo Go toolchain is needed. The manifest is verified against the release\nsigning key, the download must match the size and SHA-256 it names, and\nthe digest is checked again every time the provider is launched. The\nbinary lands in the router's cache, not on PATH.\n\nThe newest stable release is installed: the registry describes the\ncurrent release's artifacts, and compatibility is carried by the\nprotocol the binary speaks rather than by matching version numbers.\n\nOn a terminal, the provider type and key are prompted for when not supplied.\nWithout a terminal nothing is asked, so scripts stay non-interactive;\nuse 'invokr provider set-key' to store a key from a pipe.",
 		Args:      cobra.MaximumNArgs(1),
 		ValidArgs: providerTypes(),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -139,6 +144,9 @@ func runProviderInstall(cmd *cobra.Command, providerType string) error {
 		return err
 	}
 	if !interactive {
+		if model := defaultProviderModels[providerType]; model != "" {
+			return config.EnsureRouterProvider(config.DefaultConfigPath(), providerType, providerType, model)
+		}
 		return nil
 	}
 	return storeKeyInteractively(cmd, providerType)

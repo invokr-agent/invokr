@@ -248,13 +248,14 @@ func (m *model) setupSettings() []huh.Field {
 	// env on top, and Save would then write a temporary override to disk.
 	cfg, _, _ := fsutil.ReadJSON[config.AppConfig](config.DefaultConfigPath())
 	s := &m.settings.setup
-	*s = setupDraft{baseURL: cfg.Provider.BaseURL, model: cfg.Provider.Model, memory: cfg.Memory.Zerfoo.Enabled, outside: cfg.Workspace.Reads == config.ReadsAsk}
+	baseURL, model := cfg.Provider.Server()
+	*s = setupDraft{baseURL: baseURL, model: model, memory: cfg.Memory.Zerfoo.Enabled, outside: cfg.Workspace.Reads == config.ReadsAsk}
 	return []huh.Field{
 		huh.NewInput().Title("Provider URL").Value(&s.baseURL),
 		huh.NewInput().Title("Default model").Value(&s.model),
 		huh.NewConfirm().Title("Memory (zerfoo)").Value(&s.memory),
 		huh.NewConfirm().Title("Reads outside workspace").Description("Ask before each read beyond the workspace (workspace.reads).").Affirmative("Ask").Negative("Refuse").Value(&s.outside),
-		huh.NewNote().Title("Home").Description(config.InvokrHomeDir() + "\nApplies after restart; an active router profile's provider/model win at runtime."),
+		huh.NewNote().Title("Home").Description(config.InvokrHomeDir() + "\nApplies after restart."),
 		huh.NewConfirm().Title("Reset JSON profiles?").Description("Replace shipped JSON profiles in profiles.").Affirmative("Reset").Negative("Keep").Value(&s.resetTemplates),
 		huh.NewConfirm().Title("Write config.json?").Affirmative("Save").Negative("Cancel").Value(&s.save),
 	}

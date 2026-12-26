@@ -118,13 +118,13 @@ func EnsureAt(homeDir string) (Result, error) { return ensureWith(homeDir, ensur
 
 // ensureWith is the shared body of EnsureAt and EnsureConfigured: ensure the
 // home layout, write the config via writeConfig, then seed PERSONA.md.
-func ensureWith(homeDir string, writeConfig func(path, homeDir string) (bool, error), resetTemplates bool) (Result, error) {
+func ensureWith(homeDir string, writeConfig func(path string) (bool, error), resetTemplates bool) (Result, error) {
 	result, err := ensureHome(homeDir)
 	if err != nil {
 		return result, err
 	}
 
-	created, err := writeConfig(result.ConfigPath, homeDir)
+	created, err := writeConfig(result.ConfigPath)
 	if err != nil {
 		return result, err
 	}
@@ -185,7 +185,7 @@ func runQuestionnaire(in io.Reader, out io.Writer, baseURL string, prefill Answe
 // answersFromConfig reads the raw config file and maps the settings that have
 // setup questions onto questionnaire answers.
 func answersFromConfig(cfg config.AppConfig) Answers {
-	baseURL, model := currentProviderAndModel(cfg)
+	baseURL, model := cfg.Provider.Server()
 	return Answers{
 		ProviderBaseURL: baseURL,
 		Model:           model,
@@ -193,38 +193,6 @@ func answersFromConfig(cfg config.AppConfig) Answers {
 		OutsideReads:    cfg.Workspace.Reads == config.ReadsAsk,
 		SyntaxTheme:     cfg.UI.SyntaxTheme,
 	}
-}
-
-// currentProviderAndModel follows the router table when it is configured,
-// otherwise it uses the single-provider fields.
-func currentProviderAndModel(cfg config.AppConfig) (string, string) {
-	if !cfg.Provider.Router.Enabled() {
-		return cfg.Provider.BaseURL, cfg.Provider.Model
-	}
-	active := cmp.Or(cfg.Provider.Router.Active, soleRouterProfile(cfg.Provider.Router.Profiles))
-	profile, ok := cfg.Provider.Router.Profiles[active]
-	if !ok {
-		return cfg.Provider.BaseURL, cfg.Provider.Model
-	}
-	provider, hasProvider := cfg.Provider.Router.Providers[profile.Provider]
-	baseURL := cfg.Provider.BaseURL
-	if hasProvider && provider.BaseURL != "" {
-		baseURL = provider.BaseURL
-	}
-	model := cmp.Or(profile.Model, cfg.Provider.Model)
-	return baseURL, model
-}
-
-// soleRouterProfile returns the only router profile name, used when the table
-// has one profile and no active profile was written.
-func soleRouterProfile(profiles map[string]config.RouterProfileConfig) string {
-	if len(profiles) != 1 {
-		return ""
-	}
-	for name := range profiles {
-		return name
-	}
-	return ""
 }
 
 func wantsAccessible(in io.Reader) bool { return accessibleMode(fsutil.IsTerminal(in)) }
@@ -238,8 +206,8 @@ func wantsAccessible(in io.Reader) bool { return accessibleMode(fsutil.IsTermina
 func accessibleMode(isTerminal bool) bool { return !isTerminal || os.Getenv("TERM") == "dumb" }
 
 func EnsureConfigured(homeDir string, answers Answers) (Result, error) {
-	return ensureWith(homeDir, func(path, home string) (bool, error) {
-		return writeConfiguredDefault(path, home, answers)
+	return ensureWith(homeDir, func(path string) (bool, error) {
+		return writeAnswers(path, answers)
 	}, answers.ResetToolTemplates)
 }
 
@@ -283,98 +251,31 @@ func ensurePersonaMarkdown(path string) (bool, error) {
 	return true, nil
 }
 
-func ensureDefaultConfig(path string, homeDir string) (bool, error) {
+func ensureDefaultConfig(path string) (bool, error) {
 	exists, err := fsutil.Exists(path)
 	if err != nil || exists {
 		return false, err
 	}
-	cfg := config.DefaultAppConfigForHome(homeDir)
-	cfg.Workspace.Root = "" // see writeConfiguredDefault: never pin the setup-time cwd
-	if err := fsutil.WriteJSON(path, cfg, configFilePerm); err != nil {
-		return false, err
-	}
-	return true, nil
+	return true, config.SetSetupFields(path, DefaultProviderBaseURL, "", false)
 }
 
-// defaultRouterConfig seeds the provider table a fresh setup starts with: the
-// local llama.cpp server it just configured, plus a ready-to-activate Anthropic
-// profile. Anthropic stays inert until the user switches to it with
-// "invokr config use anthropic" and has the provider binary and API key in
-// place, so seeding it costs nothing but makes the switch a one-liner.
-//
-// Only new configurations get this. An existing config without a router table
-// keeps taking the single-provider path, so upgrading changes no behavior.
-func defaultRouterConfig(provider config.ProviderConfig) config.RouterConfig {
-	return config.RouterConfig{
-		Active: "local",
-		Providers: map[string]config.RouterProviderConfig{
-			"local": {
-				Type: "openai-compatible", BaseURL: provider.BaseURL,
-				// llama.cpp serves the context window here; other providers
-				// report nothing and invokr falls back to configuration.
-				Options: map[string]any{"metadata_path": "/props"},
-			},
-			"anthropic": {Type: "anthropic", APIKeyEnv: "ANTHROPIC_API_KEY"},
-		},
-		Profiles: map[string]config.RouterProfileConfig{
-			"local": {Provider: "local", Model: provider.Model}, "anthropic": {Provider: "anthropic", Model: constants.DefaultAnthropicModel},
-		},
-	}
-}
-
-func writeConfiguredDefault(path string, homeDir string, answers Answers) (bool, error) {
+// writeAnswers patches the answers into the config file. Everything setup did
+// not ask about stays as it is, or stays absent and follows the defaults.
+func writeAnswers(path string, answers Answers) (bool, error) {
 	existing, existed, err := fsutil.ReadJSON[config.AppConfig](path)
 	if err != nil {
 		return false, fmt.Errorf("parse config %s: %w", path, err)
 	}
-	cfg := config.DefaultAppConfigForHome(homeDir)
-	// Never pin the setup-time cwd; a later run resolves the caller's cwd.
-	cfg.Workspace.Root = ""
-
-	cfg.Provider.BaseURL = cmp.Or(strings.TrimSpace(answers.ProviderBaseURL), existing.Provider.BaseURL, cfg.Provider.BaseURL)
-	if model := strings.TrimSpace(answers.Model); model != "" {
-		cfg.Provider.Model = model
-	}
-	cfg.Memory.Zerfoo.Enabled = answers.MemoryEnabled
+	baseURL, _ := existing.Provider.Server()
+	reads := config.ReadsWorkspace
 	if answers.OutsideReads {
-		cfg.Workspace.Reads = config.ReadsAsk
-	} else {
-		cfg.Workspace.Reads = cmp.Or(existing.Workspace.Reads, cfg.Workspace.Reads)
+		reads = config.ReadsAsk
 	}
-	if theme := strings.TrimSpace(answers.SyntaxTheme); theme != "" {
-		cfg.UI.SyntaxTheme = theme
-	}
-
-	// Preserve a custom router table when setup is re-run. If the existing
-	// router is the one setup seeds, refresh it from the answered provider so
-	// the answers are reflected everywhere.
-	if existed && existing.Provider.Router.Enabled() && !isLocalSetupRouter(existing.Provider.Router) {
-		cfg.Provider.Router = existing.Provider.Router
-	} else {
-		cfg.Provider.Router = defaultRouterConfig(cfg.Provider)
-	}
-
-	if err := fsutil.WriteJSON(path, cfg, configFilePerm); err != nil {
-		return false, err
-	}
-	return !existed, nil
-}
-
-// isLocalSetupRouter reports whether the router is the one setup seeds, so
-// re-running setup can update the answers without replacing a custom router
-// table. It checks the stable shape: the local/anthropic profiles setup
-// installs and a local active profile.
-func isLocalSetupRouter(router config.RouterConfig) bool {
-	if router.Active != "local" || len(router.Profiles) != 2 || len(router.Providers) != 2 {
-		return false
-	}
-	// A missing entry is a zero value, which fails the field checks below.
-	localProfile, anthropicProfile := router.Profiles["local"], router.Profiles["anthropic"]
-	local, anthropic := router.Providers["local"], router.Providers["anthropic"]
-	return localProfile.Provider == "local" && anthropicProfile.Provider == "anthropic" &&
-		local.Type == "openai-compatible" && anthropic.Type == "anthropic" &&
-		anthropic.APIKeyEnv == "ANTHROPIC_API_KEY" &&
-		anthropicProfile.Model == constants.DefaultAnthropicModel
+	return !existed, errors.Join(
+		config.SetSetupFields(path, cmp.Or(strings.TrimSpace(answers.ProviderBaseURL), baseURL, DefaultProviderBaseURL), strings.TrimSpace(answers.Model), answers.MemoryEnabled),
+		config.SetWorkspaceReads(path, reads),
+		config.SetSyntaxTheme(path, strings.TrimSpace(answers.SyntaxTheme)),
+	)
 }
 
 // defaultHomePrompt is the home-path question's default. It honors

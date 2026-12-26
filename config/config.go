@@ -136,9 +136,10 @@ type ProviderConfig struct {
 	// providers require; automatic-caching providers need nothing here.
 	PromptCache PromptCacheConfig `json:"prompt_cache,omitempty"`
 	// Router is the optional multi-provider table. When it defines profiles,
-	// requests route through them and BaseURL/APIKey/Model are ignored; when
-	// it is empty, the single-provider fields above describe one
-	// openai-compatible provider, which is the local llama.cpp setup.
+	// requests route through them. An openai-compatible provider without a
+	// base_url, and a profile of one without a model, use BaseURL and Model
+	// above, so the address of the local server is written down once. When it
+	// is empty, the fields above describe one openai-compatible provider.
 	Router RouterConfig `json:"router,omitempty"`
 }
 
@@ -159,6 +160,57 @@ func (c RouterConfig) Enabled() bool { return len(c.Profiles) > 0 }
 // ProfileIDs lists the defined profiles in a stable order, for pickers and
 // diagnostics.
 func (c RouterConfig) ProfileIDs() []string { return slices.Sorted(maps.Keys(c.Profiles)) }
+
+// selected names the profile requests route to and the provider whose address
+// setup edits: the profile's own, or the only openai-compatible one while a
+// hosted provider is active. Both are empty without a router table.
+func (c RouterConfig) selected() (provider, profile string) {
+	profile = c.Active
+	if profile == "" && len(c.Profiles) == 1 {
+		profile = c.ProfileIDs()[0]
+	}
+	if provider = c.Profiles[profile].Provider; c.Providers[provider].compatible() {
+		return provider, profile
+	}
+	provider = ""
+	for id, p := range c.Providers {
+		if !p.compatible() {
+			continue
+		}
+		if provider != "" {
+			return "", profile
+		}
+		provider = id
+	}
+	return provider, profile
+}
+
+// Server is the address and model in use, wherever the file keeps them.
+func (c ProviderConfig) Server() (baseURL, model string) {
+	provider, profile := c.Router.selected()
+	return cmp.Or(c.Router.Providers[provider].BaseURL, c.BaseURL), cmp.Or(c.Router.Profiles[profile].Model, c.Model)
+}
+
+// resolveRouter hands the shared address and model to the router entries that
+// name none, and makes BaseURL the address in use for everything that shows it.
+func (c ProviderConfig) resolveRouter() ProviderConfig {
+	for id, p := range c.Router.Providers {
+		if p.compatible() && p.BaseURL == "" {
+			p.BaseURL = c.BaseURL
+			c.Router.Providers[id] = p
+		}
+	}
+	for id, p := range c.Router.Profiles {
+		if c.Router.Providers[p.Provider].compatible() && p.Model == "" {
+			p.Model = c.Model
+			c.Router.Profiles[id] = p
+		}
+	}
+	c.BaseURL, _ = c.Server()
+	return c
+}
+
+func (p RouterProviderConfig) compatible() bool { return p.Type == "openai-compatible" }
 
 type RouterProviderConfig struct {
 	// Type selects the driver: "openai-compatible" is served in-process,

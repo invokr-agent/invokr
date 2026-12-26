@@ -333,3 +333,60 @@ func TestWorkspaceReadsValidatedAndPatched(t *testing.T) {
 		t.Fatalf("config = %s", data)
 	}
 }
+
+// TestSetSetupFieldsWithSeveralServers: saving changes the server in use only,
+// never one that another router entry relies on.
+func TestSetSetupFieldsWithSeveralServers(t *testing.T) {
+	const shared = `{"provider":{"base_url":"http://a","model":"ma","router":{"active":"b","providers":{
+"a":{"type":"openai-compatible"},"b":{"type":"openai-compatible","base_url":"http://b"},"h":{"type":"anthropic"}},
+"profiles":{"a":{"provider":"a"},"b":{"provider":"b","model":"mb"},"h":{"provider":"h","model":"claude"}}}}}`
+	for name, tc := range map[string]struct {
+		file, wantA, wantB, wantModelA, wantModelH string
+	}{
+		"second server active":   {shared, "http://a", "http://new", "ma", "claude"},
+		"first server active":    {strings.Replace(shared, `"active":"b"`, `"active":"a"`, 1), "http://new", "http://b", "mnew", "claude"},
+		"hosted provider active": {strings.NewReplacer(`"active":"b"`, `"active":"h"`, `"b":{"type":"openai-compatible","base_url":"http://b"},`, "").Replace(shared), "http://new", "", "ma", "mnew"},
+	} {
+		t.Setenv("INVOKR_HOME", t.TempDir())
+		path := filepath.Join(t.TempDir(), "config.json")
+		if err := os.WriteFile(path, []byte(tc.file), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := SetSetupFields(path, "http://new", "mnew", false); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := loadTestFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := cfg.Provider.Router
+		if r.Providers["a"].BaseURL != tc.wantA || r.Providers["b"].BaseURL != tc.wantB || r.Profiles["a"].Model != tc.wantModelA || r.Profiles["h"].Model != tc.wantModelH {
+			t.Errorf("%s: %+v", name, r)
+		}
+	}
+}
+
+// TestInstalledProviderKeepsTheLocalServer: the table made for a hosted provider
+// adds no second copy of the local address.
+func TestInstalledProviderKeepsTheLocalServer(t *testing.T) {
+	t.Setenv("INVOKR_HOME", t.TempDir())
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := SetSetupFields(path, "http://mine", "m", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureRouterProvider(path, "anthropic", "anthropic", "claude"); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	cfg, err := loadTestFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := cfg.Provider.Router
+	if strings.Count(string(data), "http://mine") != 1 || r.Active != "local" || r.Providers["local"].BaseURL != "http://mine" || r.Profiles["local"].Model != "m" {
+		t.Fatalf("router = %+v\n%s", r, data)
+	}
+	if r.Providers["anthropic"].APIKeyEnv != "ANTHROPIC_API_KEY" {
+		t.Fatalf("anthropic = %+v", r.Providers["anthropic"])
+	}
+}

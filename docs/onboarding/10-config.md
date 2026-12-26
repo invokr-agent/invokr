@@ -31,7 +31,9 @@ retries, optional `pricing.prompt_per_1m` / `pricing.completion_per_1m` /
 `pricing.cached_prompt_per_1m` — opt-in, no bundled price table; an unset
 cached rate prices cache-served prompt tokens at the full prompt rate —
 plus optional `prompt_cache` (`enabled`, `request_fields`) for providers
-that need explicit cache markers), `Agent` (system_prompt, summarizer_model,
+that need explicit cache markers, and `router`, the table `invokr provider
+install` adds; a local entry in it without its own address or model uses
+`provider.base_url` and `provider.model`), `Agent` (system_prompt, summarizer_model,
 temperature, n_predict, max_turns, run_timeout, max_session_tokens, max_session_cost,
 native_tool_calling, parallel_tool_calls, context warning/compact
 percents), `Log`, `Memory` (dir + `Zerfoo`, `RecallGate`, `Forgetting`),
