@@ -153,7 +153,7 @@ func TestEvidenceOverlayDoesNotStealApprovalAndPlainKeepsGuard(t *testing.T) {
 		t.Fatal("evidence overlay obscured pending approval")
 	}
 	settlePanel(m)
-	m.updateKey(testTextKey("n"))
+	pressAnswer(m, "n")
 	<-done
 
 	var out bytes.Buffer

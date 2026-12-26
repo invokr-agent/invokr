@@ -58,7 +58,7 @@ func TestContinuePromptRendersInThePanelAndAnswers(t *testing.T) {
 	}
 
 	settlePanel(m)
-	m.updateKey(testTextKey("y")) //nolint:errcheck
+	pressAnswer(m, "y")
 	select {
 	case approved := <-answered:
 		if !approved {
@@ -84,7 +84,7 @@ func TestContinuePromptDenyKeepsWrapUp(t *testing.T) {
 	waitForQueueLen(t, m.approvalQueue, 1)
 	settlePanel(m)
 
-	m.updateKey(testTextKey("n")) //nolint:errcheck
+	pressAnswer(m, "n")
 	select {
 	case approved := <-answered:
 		if approved {
@@ -145,9 +145,9 @@ func TestContinuePromptCarriesThePinToTheQueue(t *testing.T) {
 		}
 	}
 
-	m.updateKey(testTextKey("y")) //nolint:errcheck
+	pressAnswer(m, "y")
 	settlePanel(m)
-	m.updateKey(testTextKey("y")) //nolint:errcheck
+	pressAnswer(m, "y")
 	if queue.Len() != 0 {
 		t.Fatalf("queue still holds %d items", queue.Len())
 	}

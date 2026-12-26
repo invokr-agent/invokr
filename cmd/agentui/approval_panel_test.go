@@ -107,7 +107,7 @@ func TestDecisionKeyAnswersTheShownRequest(t *testing.T) {
 			m.View()
 		}
 		m.approvals.quietUntil = time.Time{} // settled
-		m.updateKey(testTextKey(tc.key))     //nolint:errcheck
+		pressAnswer(m, tc.key)
 		left, grants := m.approvalQueue.Snapshot(), m.grants.List()
 		if len(left) != 1 || left[0].Pending.CallID != "call-1" || (<-third == nil) != tc.approved {
 			t.Fatalf("%+v: the key did not answer the shown request, left: %+v", tc, left)
@@ -131,7 +131,7 @@ func TestDecisionKeyIgnoresARequestThatWasNotDrawn(t *testing.T) {
 	m.approvalQueue.Decide(m.approvals.selected, approval.Decision{}) // answered elsewhere
 	go ask()
 	waitForQueueLen(t, m.approvalQueue, 1)
-	m.updateKey(testTextKey("y")) //nolint:errcheck
+	pressAnswer(m, "y")
 	if m.approvalQueue.Len() != 1 {
 		t.Fatal("the key answered a request that was never on screen")
 	}
@@ -157,7 +157,7 @@ func TestDecisionKeysNeedQuiet(t *testing.T) {
 		t.Helper()
 		for _, r := range keys {
 			clock = clock.Add(pace)
-			m.updateKey(testTextKey(string(r))) //nolint:errcheck
+			pressAnswer(m, string(r))
 			m.View()
 		}
 		if got := m.approvalQueue.Len(); got != left {
@@ -221,7 +221,7 @@ func TestPanelStartsWithTheFirstCallOfAStep(t *testing.T) {
 	}
 	for _, want := range []string{"1", "2", "3"} {
 		settlePanel(m)
-		m.updateKey(testTextKey("y")) //nolint:errcheck
+		pressAnswer(m, "y")
 		if got := <-answered; got != want {
 			t.Fatalf("y answered call %s, want %s", got, want)
 		}
@@ -247,7 +247,7 @@ func TestDecisionKeyWaitsForAPanelTheUserHasSeen(t *testing.T) {
 	press := func(after time.Duration, left int) {
 		t.Helper()
 		clock = clock.Add(after)
-		m.updateKey(testTextKey("y")) //nolint:errcheck
+		pressAnswer(m, "y")
 		if got := m.approvalQueue.Len(); got != left {
 			t.Fatalf("%d requests left, want %d", got, left)
 		}

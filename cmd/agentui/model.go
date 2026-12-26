@@ -273,6 +273,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.updateToolToggle(toggle)
 		return m, nil
 	}
+	if held, ok := msg.(*heldKey); ok {
+		return m.updateHeldKey(held)
+	}
 	if paste, ok := msg.(tea.PasteMsg); ok {
 		if cmd, handled := m.updateModalPaste(paste); handled {
 			return m, cmd
@@ -594,11 +597,63 @@ func (m *model) updatePendingQueueKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, 
 		m.syncChatViewport(true)
 		return m, nil, true
 	}
+	if cmd, handled := m.updateTypedKey(msg); handled {
+		return m, cmd, true
+	}
 	if !m.approvals.settled && m.decides(msg) {
 		m.syncChatViewport(false)
 		return m, nil, true
 	}
+	if msg.Text != "" && m.decides(msg) && !m.userScrolled {
+		held := &heldKey{msg}
+		m.approvals.held = held
+		return m, tea.Tick(answerHold, func(time.Time) tea.Msg { return held }), true
+	}
 	return m.updateQueueKey(msg)
+}
+
+// updateTypedKey tells an answer from a text that starts with the same letter:
+// a held letter with more text behind it goes to the input box with that text,
+// and the request stays open.
+func (m *model) updateTypedKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
+	p := &m.approvals
+	var first tea.Cmd
+	if held := p.held; held != nil {
+		if msg.Text == held.key.Text || msg.Code == tea.KeyEnter {
+			return nil, true // pressed twice or confirmed: still one answer
+		}
+		p.held = nil
+		if msg.Text == "" {
+			p.tooEarly = true
+			return nil, false
+		}
+		p.typing, p.settled = true, false
+		m.stopBrowsing()
+		m.input, first = m.input.Update(held.key)
+	}
+	panelKey := m.decides(msg) || key.Matches(msg, m.keys.QueueUp, m.keys.QueueDown, m.keys.ExpandItem)
+	if !p.typing || msg.Text == "" && msg.Code != tea.KeyBackspace || p.settled && panelKey {
+		return nil, false
+	}
+	p.tooEarly = false
+	var cmd tea.Cmd
+	m.input, cmd = m.input.Update(msg)
+	m.syncChatViewport(false)
+	return tea.Batch(first, cmd), true
+}
+
+// updateHeldKey decides with a letter that no text followed.
+func (m *model) updateHeldKey(held *heldKey) (tea.Model, tea.Cmd) {
+	if held != m.approvals.held || m.pendingApprovals() == 0 {
+		return m, nil
+	}
+	m.approvals.held, m.approvals.typing = nil, false
+	quiet, pending := m.approvals.quietUntil, m.approvalQueue.Len()
+	updated, cmd, _ := m.updateQueueKey(held.key)
+	if m.approvalQueue.Len() < pending {
+		m.approvals.quietUntil = quiet // the next answer waits from the key press, not from here
+	}
+	return updated, cmd
 }
 
 func (m *model) decides(msg tea.KeyPressMsg) bool {
