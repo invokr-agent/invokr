@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -539,28 +541,55 @@ const noToolNudge = internalNudgePrefix + "Before answering the request above, l
 // Match the observed unexecuted-action reply, not examples quoting the marker.
 var copiedToolCount = regexp.MustCompile(`(?i)^(?:(?:i'll|i will|let me) (?:inspect|read|check|run)\b|(?:inspecting|reading|checking|running)\b)[^\n]*\. \[Tool calls this turn: [1-9][0-9]*\]$`)
 
-// investigableMarkers are the commands whose presence in the prompt makes it a
-// task about this repository rather than a question the model may answer from
-// what it already knows.
-var investigableMarkers = []string{"go test", "go build", "npm", "pytest", "cargo", "make "}
+var (
+	// buildCommand matches a command whose presence in the prompt makes it a
+	// task about this repository.
+	buildCommand = regexp.MustCompile("(?i)\\b(?:go (?:test|build|vet|run)|pytest|(?:npm|yarn|pnpm) (?:test|run|install|ci|start|build)|cargo (?:test|build|check|run|clippy)|make (?:test|build|check|lint|verify|all|install|run|clean))\\b")
+	// generalQuestion opens a question a model answers from what it knows,
+	// even one that names such a command.
+	generalQuestion = regexp.MustCompile(`(?i)^(?:what(?:'s| is| are| does| do)|how (?:do|does|to|can)|explain|who|when)\b`)
+	fileName        = regexp.MustCompile(`(?i)[^./]\.[a-z][a-z0-9]{0,7}$`)
+	webAddress      = regexp.MustCompile(`(?i)\b[a-z]+://\S+`)
+)
 
-// notPath matches the dotted or slashed words that name no file.
-var notPath = regexp.MustCompile(`(?i)^(?:v?[0-9./-]+|and/or)$`)
-
-func needsInvestigation(prompt string) bool {
-	low := strings.ToLower(prompt)
-	for _, marker := range investigableMarkers {
-		if strings.Contains(low, marker) {
-			return true
-		}
+// needsInvestigation reports whether the prompt is a task about this
+// repository. A question counts only when it names something that is there:
+// "TCP/IP" and "Node.js" look like paths too.
+func needsInvestigation(prompt, root string) bool {
+	prompt = webAddress.ReplaceAllString(strings.TrimSpace(prompt), "")
+	general := generalQuestion.MatchString(prompt)
+	if !general && buildCommand.MatchString(prompt) {
+		return true
 	}
+	question := general || strings.HasSuffix(prompt, "?")
 	for _, field := range strings.FieldsFunc(prompt, notTermRune) {
 		field = strings.TrimRight(field, ".") // the end of a sentence is no path
-		if len(field) > 3 && strings.ContainsAny(field, "./") && !notPath.MatchString(field) {
+		if len(field) <= 3 || !strings.ContainsAny(field, "./") {
+			continue
+		}
+		if !question && fileName.MatchString(field) || inWorkspace(root, field) {
 			return true
 		}
 	}
 	return false
+}
+
+func (r *Runner) workspaceRoot() string {
+	if r.budget == nil {
+		return ""
+	}
+	return r.budget.workspaceRoot
+}
+
+func inWorkspace(root, name string) bool {
+	if !filepath.IsAbs(name) {
+		if root == "" {
+			return false
+		}
+		name = filepath.Join(root, name)
+	}
+	_, err := os.Stat(name)
+	return err == nil
 }
 
 // nudgeNoTools catches the run that answers such a prompt with zero tool calls.
@@ -570,7 +599,7 @@ func (r *Runner) nudgeNoTools(ctx context.Context, req RunRequest, state *runSta
 	answer := strings.TrimSpace(result.answer)
 	if state.noToolNudges >= 2 || (state.noToolNudges == 1 && !copiedToolCount.MatchString(answer)) ||
 		state.callCount > 0 || result.toolCallCount > 0 || answer == "" ||
-		strings.HasSuffix(answer, "?") || !needsInvestigation(req.Message) || !r.hasTools(req.SessionID) {
+		strings.HasSuffix(answer, "?") || !needsInvestigation(req.Message, r.workspaceRoot()) || !r.hasTools(req.SessionID) {
 		return false
 	}
 	state.noToolNudges++

@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -169,5 +171,41 @@ func TestNoToolNudgeStandsDown(t *testing.T) {
 				t.Fatalf("nudged on %q / %q", tc.message, tc.answer)
 			}
 		})
+	}
+}
+
+func TestNeedsInvestigation(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "cmd", "app"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "main.go"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for prompt, want := range map[string]bool{
+		// plain questions and requests
+		"What is the difference between TCP/IP and UDP/IP?": false,
+		"Is Node.js single threaded?":                       false,
+		"Explain Node.js streams in two sentences.":         false,
+		"How does go test caching work?":                    false,
+		"What does pytest do?":                              false,
+		"Make it shorter, please.":                          false,
+		"make me a list of read/write trade-offs":           false,
+		"Summarize https://go.dev/blog/maps in one line":    false,
+		"Answer yes/no: can a map be nil":                   false,
+		"What would config.yaml look like for this?":        false,
+		// tasks and questions about this repository
+		"does go test pass?":                     true,
+		"why does make lint fail?":               true,
+		"What does main.go do?":                  true,
+		"how is cmd/app wired?":                  true,
+		"Look at cmd/app and tidy it":            true,
+		"Create docs/usage.md with an example":   true,
+		"Inspect ui/status.txt and report on it": true,
+		"run the build and fix it: npm run dev":  true,
+	} {
+		if got := needsInvestigation(prompt, root); got != want {
+			t.Errorf("%q: %v, want %v", prompt, got, want)
+		}
 	}
 }
