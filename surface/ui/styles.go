@@ -49,6 +49,13 @@ type Theme struct {
 	DiffAddBg, DiffDelBg color.Color
 
 	Gradient []color.Color
+
+	// Background paints the whole screen and Foreground is the unstyled text on
+	// it. Nil leaves the terminal's own.
+	Background, Foreground color.Color
+	Dark                   bool
+	// Syntax is the chroma stylesheet that suits the theme.
+	Syntax string
 }
 
 // Invokr is the live theme. It is rebuilt once when the terminal reports its
@@ -59,55 +66,43 @@ type Theme struct {
 // render function — 60-odd call sites, one writer, one goroutine.
 var Invokr = NewTheme(true)
 
-// NewTheme builds the palette for a dark or light terminal background. The dark
-// values are the design's; the light ones are their higher-contrast
-// counterparts for the same hues.
+// NewTheme is the default look for a dark or light terminal. Output that scrolls
+// with the shell always uses it: a line there cannot paint the ground it sits on.
 func NewTheme(isDark bool) Theme {
-	d := lipgloss.LightDark(isDark)
+	t, _ := LoadTheme("", DefaultTheme, nil, isDark)
+	return t
+}
+
+// newTheme maps the colors of a theme file onto the styles.
+func newTheme(colors map[string]string) Theme {
+	c := func(role string) color.Color { return lipgloss.Color(colors[role]) }
 	palette := tuikit.Theme{
-		Brand:       d(lipgloss.Color("#5b86ea"), lipgloss.Color("#4D7AE3")),
-		Blue:        d(lipgloss.Color("#9a72ea"), lipgloss.Color("#8B5EE5")),
-		Yellow:      d(lipgloss.Color("#9a6b00"), lipgloss.Color("#e8c15a")),
-		Green:       d(lipgloss.Color("#2f7d4f"), lipgloss.Color("#6ec28a")),
-		Red:         d(lipgloss.Color("#c0392b"), lipgloss.Color("#e06a6a")),
-		Cyan:        d(lipgloss.Color("#0f7285"), lipgloss.Color("#6ec8d8")),
-		Muted:       d(lipgloss.Color("#6b7280"), lipgloss.Color("#5d6577")),
-		TabActiveFg: d(lipgloss.Color("#ffffff"), lipgloss.Color("#0b0d13")),
-		FocusBorder: d(lipgloss.Color("#c7ccd9"), lipgloss.Color("#232838")),
+		Brand: c("brand"), Blue: c("accent"), Yellow: c("warn"), Green: c("ok"), Red: c("error"),
+		Cyan: c("notice"), Muted: c("muted"), FocusBorder: c("border"),
 	}
 
 	return Theme{
-		Palette: palette,
-		Frame:   fg(palette.FocusBorder),
-		Accent:  fg(palette.Brand).Bold(true),
-		Danger:  fg(palette.Red).Bold(true),
-		Muted:   fg(palette.Muted),
-		Text:    fg(d(lipgloss.Color("#1f2430"), lipgloss.Color("#c9cfdd"))),
-		Success: fg(palette.Green),
-		Info:    fg(palette.Blue),
-		Warn:    fg(palette.Yellow),
-
-		// Thinking sits apart from Muted on its own step: light enough to read
-		// as the model's narration (~4.6:1 on the dark ground) but dimmer than
-		// an answer, so a gutter and a colour step separate it from the reply.
-		Thinking: fg(d(lipgloss.Color("#8089a0"), lipgloss.Color("#4a5266"))).Italic(true),
+		Palette:  palette,
+		Frame:    fg(palette.FocusBorder),
+		Accent:   fg(palette.Brand).Bold(true),
+		Danger:   fg(palette.Red).Bold(true),
+		Muted:    fg(palette.Muted),
+		Text:     fg(c("text")),
+		Success:  fg(palette.Green),
+		Info:     fg(palette.Blue),
+		Warn:     fg(palette.Yellow),
+		Thinking: fg(c("thinking")).Italic(true),
 		Notice:   fg(palette.Cyan),
 
 		// The frame is the approval yellow, not a colour of its own: the border
 		// and the warning row are the same subject, so they are the same hue.
 		YoloFrame: fg(palette.Yellow),
 
-		SelectedBg: d(lipgloss.Color("#ece6fb"), lipgloss.Color("#1c1830")),
-		ChipBg:     d(lipgloss.Color("#eceef4"), lipgloss.Color("#161b27")),
-		DiffAddBg:  d(lipgloss.Color("#e3f4e8"), lipgloss.Color("#16301f")),
-		DiffDelBg:  d(lipgloss.Color("#fbe6e6"), lipgloss.Color("#3a1a1e")),
-
-		Gradient: []color.Color{
-			d(lipgloss.Color("#6d3fd4"), lipgloss.Color("#b98cff")),
-			d(lipgloss.Color("#5a4bd2"), lipgloss.Color("#a396ff")),
-			d(lipgloss.Color("#4655d1"), lipgloss.Color("#8d9cff")),
-			d(lipgloss.Color("#2f5fd0"), lipgloss.Color("#7aa2ff")),
-		},
+		SelectedBg: c("selection"),
+		ChipBg:     c("chip"),
+		DiffAddBg:  c("diff_add"),
+		DiffDelBg:  c("diff_del"),
+		Gradient:   []color.Color{c("gradient_1"), c("gradient_2"), c("gradient_3"), c("gradient_4")},
 	}
 }
 

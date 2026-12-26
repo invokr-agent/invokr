@@ -148,6 +148,7 @@ type runState struct {
 	noToolNudges  int
 	parseStreak   int
 	workTerms     []string
+	recorded      bool // messages holds the request: a turn of it completed
 }
 
 // repeatGuard tracks how often each tool-call signature is issued within a
@@ -315,12 +316,10 @@ func (r *Runner) run(ctx context.Context, req RunRequest) (turnpkg.AgentResponse
 	defer cancelWork()
 
 	for turn := 0; r.turnAvailable(ctx, req, &budget, &state); turn++ {
-		// At the top, so the tools-off wrap-up never takes one.
-		r.injectSteered(ctx, req, &state)
 		r.applyPendingModel()
 		state.usage = state.usage.WithContextWindowTokens(r.providerContext.ContextWindowTokens())
 		turnStarted := time.Now()
-		state.messages, state.contextState = r.prepareAndStoreContext(workCtx, req.SessionID, state.messages, state.contextState)
+		r.prepareTurn(ctx, workCtx, req, &state)
 		modelTurn, err := r.modelTurn(workCtx, turn, req, &state)
 		if err != nil {
 			if reason, cut := r.cutByTimeBudget(ctx, started); cut {
@@ -329,13 +328,13 @@ func (r *Runner) run(ctx context.Context, req RunRequest) (turnpkg.AgentResponse
 				break
 			}
 			r.logTurnFailed(ctx, turn, turnStarted, err)
-			return r.failedResponse(state), err
+			return r.failedResponse(ctx, req, state), err
 		}
 		r.afterModelTurn(ctx, req, &modelTurn, &state)
 		result, nextMessages, err := r.turnProcessor.Process(workCtx, turn, modelTurn)
 		if err = cmp.Or(ctx.Err(), err); err != nil {
 			r.logTurnFailed(ctx, turn, turnStarted, err)
-			return r.failedResponse(state), err
+			return r.failedResponse(ctx, req, state), err
 		}
 		result.answer = r.answerOrFallback(result, turn, modelTurn.Completion)
 		r.recordTurn(&state, &result, modelTurn, nextMessages)
@@ -378,7 +377,7 @@ func (r *Runner) recordTurn(state *runState, result *turnResult, modelTurn Model
 	state.contextState = updateProviderUsage(state.contextState, result.usage, modelTurn.Messages, state.messages)
 	state.failures = append(state.failures, result.outcomes...)
 	state.callCount += result.toolCallCount
-	state.messages = next
+	state.messages, state.recorded = next, true
 	state.workTerms = appendWorkTerms(state.workTerms, result.calls)
 }
 
@@ -418,7 +417,9 @@ func (r *Runner) afterModelTurn(ctx context.Context, req RunRequest, modelTurn *
 		r.spend.observeEstimate(*modelTurn)
 	}
 	if state.nudgeAppended {
-		modelTurn.Messages, state.nudgeAppended = modelTurn.Messages[:len(modelTurn.Messages)-1], false
+		// Clipped: state.messages shares the array, and a turn stopped in its tool
+		// would leave its unanswered call there.
+		modelTurn.Messages, state.nudgeAppended = slices.Clip(modelTurn.Messages[:len(modelTurn.Messages)-1]), false
 	}
 	r.publishUsage(ctx, req, state, modelTurn.Completion.usage)
 }
@@ -729,7 +730,8 @@ func stripTrailingInternalNudge(messages []inference.Message, steered []string) 
 }
 
 // compactNow runs a requested compaction between turns instead of at the
-// start of the next one.
+// start of the next one. The size of the last request counts what it removed, so
+// that is taken off until the provider reports the next one.
 func (r *Runner) compactNow(ctx context.Context, sessionID string) {
 	r.turn.Lock()
 	defer r.turn.Unlock()
@@ -741,8 +743,22 @@ func (r *Runner) compactNow(ctx context.Context, sessionID string) {
 	// Prepare re-arms a request it could not act on; an explicit /compact is done either way.
 	r.budget.forceCompaction.Store(false)
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.contextState.providerPromptTokens > 0 && state.providerPromptTokens == 0 { // rewritten
+		used, kept := r.usage.LatestPromptTokens+r.usage.LatestCompletionTokens, estimatedMessageTokens(messages)
+		r.usage.LatestPromptTokens = max(kept, used-estimatedMessageTokens(r.messages)+kept)
+		r.usage.LatestCompletionTokens = 0
+	}
 	r.messages, r.contextState = messages, state
-	r.mu.Unlock()
+}
+
+// prepareTurn takes steered messages twice: before the compaction, so their size
+// counts toward its threshold, and after it, for those sent while it ran. The
+// tools-off wrap-up does not come through here, so it never takes one.
+func (r *Runner) prepareTurn(ctx, workCtx context.Context, req RunRequest, state *runState) {
+	r.injectSteered(ctx, req, state)
+	state.messages, state.contextState = r.prepareAndStoreContext(workCtx, req.SessionID, state.messages, state.contextState)
+	r.injectSteered(ctx, req, state)
 }
 
 func (r *Runner) prepareAndStoreContext(ctx context.Context, sessionID string, messages []inference.Message, state contextWindowState) ([]inference.Message, contextWindowState) {
@@ -881,12 +897,31 @@ func emptyAnswerReason(turn, maxTurns int, finish inference.FinishReason) string
 // failedResponse records accumulated usage and persists it to the runner
 // before an error return, matching the success paths — otherwise the tokens
 // burned by a failed request vanish from the runner's snapshot.
-func (r *Runner) failedResponse(state runState) turnpkg.AgentResponse {
+func (r *Runner) failedResponse(ctx context.Context, req RunRequest, state runState) turnpkg.AgentResponse {
 	state.messages = stripTrailingInternalNudge(state.messages, r.steering.taken)
+	if errors.Is(ctx.Err(), context.Canceled) {
+		state.messages = keepInterrupted(state.messages, req, state.recorded)
+	}
 	state.usage = r.spend.priced(state.usage.WithContextWindowTokens(r.providerContext.ContextWindowTokens()).RecordUsage())
 
 	r.storeState(state)
 	return r.tagModels(turnpkg.AgentResponse{Usage: state.usage, ToolFailures: state.failures, ToolCallCount: state.callCount})
+}
+
+// keepInterrupted leaves the request the user stopped in the history, marked as
+// unanswered, so a follow-up still has the question it refers to.
+func keepInterrupted(messages []inference.Message, req RunRequest, recorded bool) []inference.Message {
+	// The next request replaces the first message with a fresh system prompt.
+	if len(messages) == 0 || messages[0].Role != inference.RoleSystem {
+		messages = slices.Insert(messages, 0, inference.SystemMessage("interrupted request"))
+	}
+	if !recorded {
+		messages = append(messages, inference.UserMessage(req.Message, req.Images...))
+	}
+	if messages[len(messages)-1].Role != inference.RoleAssistant {
+		messages = append(messages, inference.AssistantMessage(interruptedReply))
+	}
+	return messages
 }
 
 func (r *Runner) storeState(state runState) {
@@ -951,7 +986,7 @@ func (r *Runner) gracefulExhaustion(ctx context.Context, req RunRequest, state r
 	salvage := append(append([]inference.Message{}, state.messages...), inference.UserMessage(wrapUp))
 	modelTurn, err := r.modelGateway.Continue(salvageCtx, ContinueModelRequest{SessionID: req.SessionID, Messages: salvage, DisableTools: true, DisableThinking: true})
 	if err != nil {
-		return r.failedResponse(state), fmt.Errorf("agent budget exhausted (%s): %w", reason, err)
+		return r.failedResponse(ctx, req, state), fmt.Errorf("agent budget exhausted (%s): %w", reason, err)
 	}
 
 	r.publishUsage(ctx, req, &state, modelTurn.Completion.usage)

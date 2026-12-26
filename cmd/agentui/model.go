@@ -5,9 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/invokr-agent/invokr/capability/approval"
 	"github.com/invokr-agent/invokr/clients"
@@ -90,6 +92,7 @@ type model struct {
 	heardAt         time.Time
 	compactingAt    time.Time
 	stopping        bool
+	sendOnStop      bool // esc stopped a compaction: the queue goes out next
 	recorded        func(width int) string
 	recordedWarning string
 	turnStart       uint64
@@ -146,6 +149,12 @@ type historySavedMsg struct {
 
 type toolEventsReadyMsg struct{}
 
+// The prompt after a paste is bounded: every key redraws all of it.
+const (
+	maxDraftLines = 2000
+	maxDraftChars = 100_000
+)
+
 // relayChangedMsg repaints the header after agent-relay starts or stops; any
 // message repaints, so update needs no case for it.
 type relayChangedMsg struct{}
@@ -159,7 +168,7 @@ func newModelWithCommands(ctx context.Context, session turn.Session, commands Co
 	input.DynamicHeight = true
 	input.MinHeight = 1
 	input.MaxHeight = 6
-	input.MaxContentHeight = 100
+	input.MaxContentHeight = math.MaxInt // at its limit the textarea drops the end of a paste without a word
 	input.KeyMap.InsertNewline = keys.Newline
 	input.SetWidth(96)
 	input.Focus()
@@ -251,6 +260,7 @@ func (m *model) savePrefs() {
 	savePrefs(m.prefsPath, prefs{
 		HideHints:   m.hideHints,
 		SyntaxTheme: syntaxTheme,
+		Theme:       theme.picked,
 		MouseMode:   m.mouseMode.String(),
 		NotifyMode:  m.notify.mode.String(),
 	})
@@ -263,14 +273,19 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.updateToolToggle(toggle)
 		return m, nil
 	}
-	// An open approval dialog owns the keys, and a paste is no exception: left
-	// alone it lands on the parked draft the box only re-draws, and an image
-	// path would attach to a turn that cannot run yet.
-	if _, isPaste := msg.(tea.PasteMsg); isPaste && m.pendingApprovals() > 0 {
-		return m, nil
+	if held, ok := msg.(*heldKey); ok {
+		return m.updateHeldKey(held)
+	}
+	if paste, ok := msg.(tea.PasteMsg); ok {
+		if cmd, handled := m.updateModalPaste(paste); handled {
+			return m, cmd
+		}
 	}
 	if updated, cmd, ok := m.updateImageMsg(msg); ok {
 		return updated, cmd
+	}
+	if paste, ok := msg.(tea.PasteMsg); ok && m.refuseLongPaste(paste) {
+		return m, nil
 	}
 	if note, ok := msg.(shareNoteMsg); ok {
 		m.chatLog.Append(message{role: "error", text: note.text})
@@ -287,6 +302,26 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return updated, tea.Batch(cmd, next)
 	}
 	return m.update(msg)
+}
+
+// updateModalPaste gives a paste to whatever owns the keys: left alone it lands
+// unseen on the draft behind it, and an image path would attach to a turn that
+// cannot run yet. The settings form and a picker's filter take it; an approval,
+// a popup and the log view swallow it like any stray key.
+func (m *model) updateModalPaste(msg tea.PasteMsg) (tea.Cmd, bool) {
+	if m.settings.open {
+		return m.updateSettings(msg), true
+	}
+	if m.pendingApprovals() > 0 || m.overlay.IsOpen() || m.logPanel.mode == modeLogs {
+		return nil, true
+	}
+	for _, picker := range []*listPicker{&m.modelPicker, &m.skillPicker, &m.palette} {
+		if picker.open {
+			picker.paste(msg.Content)
+			return nil, true
+		}
+	}
+	return nil, false
 }
 
 func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -323,9 +358,25 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
+// refuseLongPaste keeps a paste the prompt has no room for out of it as a whole:
+// a cut one looks complete.
+func (m *model) refuseLongPaste(paste tea.PasteMsg) bool {
+	lines := m.input.LineCount() + strings.Count(paste.Content, "\n") + strings.Count(paste.Content, "\r") - strings.Count(paste.Content, "\r\n")
+	chars := m.input.Length() + utf8.RuneCountInString(paste.Content)
+	if lines <= maxDraftLines && chars <= maxDraftChars {
+		return false
+	}
+	m.commandMessage(fmt.Sprintf("not pasted: the prompt would have %d lines and %d characters, and it takes %d and %d. Save the text to a file and name it with @", lines, chars, maxDraftLines, maxDraftChars))
+	return true
+}
+
 func (m *model) updateBackgroundColor(msg tea.BackgroundColorMsg) (tea.Model, tea.Cmd) {
-	ui.Invokr = ui.NewTheme(msg.IsDark())
-	m.applyTheme()
+	setTerminalGround(msg)
+	name := savedTheme()
+	if m.settings.open {
+		name = *m.settings.fields[0][0].value // the theme list, maybe in a preview
+	}
+	m.showTheme(name)
 	return m, nil
 }
 
@@ -378,6 +429,8 @@ func (m *model) updateControlKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool)
 		return m, nil, true
 	}
 	if m.sending || m.compacting {
+		// The queue line offers this esc as "stop and send" (see queuedArea).
+		m.sendOnStop = !m.compactingAt.IsZero() && len(m.queued) > 0
 		updated, cmd := m.handleInterrupt()
 		return updated, cmd, true
 	}
@@ -544,10 +597,63 @@ func (m *model) updatePendingQueueKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, 
 		m.syncChatViewport(true)
 		return m, nil, true
 	}
+	if cmd, handled := m.updateTypedKey(msg); handled {
+		return m, cmd, true
+	}
 	if !m.approvals.settled && m.decides(msg) {
+		m.syncChatViewport(false)
 		return m, nil, true
 	}
+	if msg.Text != "" && m.decides(msg) && !m.userScrolled {
+		held := &heldKey{msg}
+		m.approvals.held = held
+		return m, tea.Tick(answerHold, func(time.Time) tea.Msg { return held }), true
+	}
 	return m.updateQueueKey(msg)
+}
+
+// updateTypedKey tells an answer from a text that starts with the same letter:
+// a held letter with more text behind it goes to the input box with that text,
+// and the request stays open.
+func (m *model) updateTypedKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
+	p := &m.approvals
+	var first tea.Cmd
+	if held := p.held; held != nil {
+		if msg.Text == held.key.Text || msg.Code == tea.KeyEnter {
+			return nil, true // pressed twice or confirmed: still one answer
+		}
+		p.held = nil
+		if msg.Text == "" {
+			p.tooEarly = true
+			return nil, false
+		}
+		p.typing, p.settled = true, false
+		m.stopBrowsing()
+		m.input, first = m.input.Update(held.key)
+	}
+	panelKey := m.decides(msg) || key.Matches(msg, m.keys.QueueUp, m.keys.QueueDown, m.keys.ExpandItem)
+	if !p.typing || msg.Text == "" && msg.Code != tea.KeyBackspace || p.settled && panelKey {
+		return nil, false
+	}
+	p.tooEarly = false
+	var cmd tea.Cmd
+	m.input, cmd = m.input.Update(msg)
+	m.syncChatViewport(false)
+	return tea.Batch(first, cmd), true
+}
+
+// updateHeldKey decides with a letter that no text followed.
+func (m *model) updateHeldKey(held *heldKey) (tea.Model, tea.Cmd) {
+	if held != m.approvals.held || m.pendingApprovals() == 0 {
+		return m, nil
+	}
+	m.approvals.held, m.approvals.typing = nil, false
+	quiet, pending := m.approvals.quietUntil, m.approvalQueue.Len()
+	updated, cmd, _ := m.updateQueueKey(held.key)
+	if m.approvalQueue.Len() < pending {
+		m.approvals.quietUntil = quiet // the next answer waits from the key press, not from here
+	}
+	return updated, cmd
 }
 
 func (m *model) decides(msg tea.KeyPressMsg) bool {
@@ -705,8 +811,11 @@ func derivedPattern(req approval.Request) (string, error) {
 // decideAll answers the requests that were in the panel, not one that is queued
 // but was never drawn.
 func (m *model) decideAll(drawn []string, approved bool) (tea.Model, tea.Cmd) {
-	n := len(drawn)
-	decision, text := decisionOf(approved, fmt.Sprintf("approved all %d pending requests", n), fmt.Sprintf("denied all %d pending requests", n))
+	what := fmt.Sprintf("all %d pending requests", len(drawn))
+	if len(drawn) == 1 {
+		what = "the pending request"
+	}
+	decision, text := decisionOf(approved, "approved "+what, "denied "+what)
 	for _, id := range drawn {
 		m.approvalQueue.Decide(id, decision)
 	}
@@ -763,15 +872,13 @@ func (m *model) updateResponse(msg responseMsg) (tea.Model, tea.Cmd) {
 		m.stopping = false
 		m.chatLog.Append(message{role: "tool", text: "⏹ stopped"})
 		m.saveInterrupted()
-		m.recordedWarning = fmt.Sprintf("Interrupted · %d recorded · Alt+R", len(msg.evidence))
+		m.recordedWarning = recordedHint("Interrupted", len(msg.evidence))
 	case msg.err != nil:
 		m.err = msg.err
 		m.chatLog.Append(message{role: "error", text: clients.DescribeError(msg.err)})
-		m.recordedWarning = ""
-		if len(msg.evidence) > 0 {
-			m.recordedWarning = fmt.Sprintf("Failed · %d recorded · Alt+R", len(msg.evidence))
-		}
+		m.recordedWarning = recordedHint("Failed", len(msg.evidence))
 	default:
+		m.err = nil // an earlier turn's error is no reason to exit with one
 		m.usage = msg.usage
 		m.hasUsage = true
 		m.chatLog.keepCutReply(msg.text)
@@ -785,7 +892,7 @@ func (m *model) updateResponse(msg responseMsg) (tea.Model, tea.Cmd) {
 		m.recordedWarning = executionWarning(msg.failures, msg.evidence)
 	}
 	prefix := ""
-	if errors.Is(msg.err, context.Canceled) || strings.HasPrefix(m.recordedWarning, "Interrupted") {
+	if interrupted {
 		prefix = "Interrupted — incomplete\n"
 	}
 	m.recorded = m.chatLog.historyView(prefix, m.turnStart, msg.failures, msg.evidence)
@@ -882,6 +989,7 @@ func (m *model) View() tea.View {
 	// showed pre-launch shell output and cropped older messages.
 	v := tea.NewView(content)
 	v.AltScreen = true
+	v.BackgroundColor, v.ForegroundColor = ui.Invokr.Background, ui.Invokr.Foreground
 	// Mouse tracking costs the terminal its own selection, so the drag is
 	// handled here instead (see mouse.go) and the View tab's Mouse: off hands it
 	// back.
@@ -959,7 +1067,14 @@ func (m *model) queuedArea() string {
 		folded[i] = fmt.Sprintf("%d \u2981 %s", i+1, strings.ReplaceAll(text, "\n", " "))
 	}
 	// The whole block is muted: it is pending, not part of the transcript.
-	return ui.Invokr.Muted.Render(fmt.Sprintf("%d queued \u00b7 joins after the next tool call, or sent when this turn ends\n%s", len(m.queued), strings.Join(folded, "\n")))
+	when := "joins after the next tool call, or sent when this turn ends"
+	if !m.compactingAt.IsZero() {
+		when = "waits while the chat is compacted \u00b7 esc stops that and sends it now"
+		if m.sending {
+			when = "waits while the chat is compacted \u00b7 esc stops the turn and sends it now"
+		}
+	}
+	return ui.Invokr.Muted.Render(fmt.Sprintf("%d queued \u00b7 %s\n%s", len(m.queued), when, strings.Join(folded, "\n")))
 }
 
 // inputBox frames the prompt in a rounded border. It replaces the filled
@@ -1082,6 +1197,15 @@ func (m *model) showRecorded() {
 // executionWarning is the footer note after a turn whose calls did not all
 // complete cleanly: errors, denials, failures, non-zero exits ("flagged") and
 // unfinished calls, counted together in plain words. Alt+R has the breakdown.
+// recordedHint points at the recorded calls of a turn that did not finish, or is
+// empty when it made none.
+func recordedHint(outcome string, calls int) string {
+	if calls == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s · %d recorded · Alt+R", outcome, calls)
+}
+
 func executionWarning(failures []turn.ToolOutcome, evidence []turn.ExecutionEvidence) string {
 	// Each failed call is in both lists; the evidence is the fuller one.
 	n, denied := 0, 0
@@ -1214,7 +1338,9 @@ func (m *model) chatTail() string {
 		if items := m.approvalQueue.Snapshot(); len(items) > 0 {
 			m.approvals.Show(items)
 			b.WriteString(m.approvalPanelView(items) + "\n")
-			if m.input.Value() != "" {
+			if m.approvals.tooEarly {
+				b.WriteString("  " + ui.Invokr.Warn.Render(ansi.Truncate("that key came too early and did not count; wait a second, then press it once", max(1, m.mainWidth()-2), "…")) + "\n")
+			} else if m.input.Value() != "" {
 				b.WriteString("  " + ui.Invokr.Muted.Render("your text is kept and comes back after this answer") + "\n")
 			}
 			b.WriteString("\n")
@@ -1318,9 +1444,12 @@ func (m *model) sendPrompt(text string) tea.Cmd {
 // response can react to the message before it. The rest stay queued, and the
 // flush chains through the turn this send ends. A stopped or failed turn leaves
 // the queue alone: those messages wait for the next Enter, so an interrupt
-// cannot spend a message the user did not re-confirm.
+// cannot spend a message the user did not re-confirm. An esc during a compaction
+// is that confirmation: the queue line says it sends.
 func (m *model) flushQueued(turnInterrupted bool, err error) tea.Cmd {
-	if turnInterrupted || err != nil || len(m.queued) == 0 {
+	confirmed := m.sendOnStop
+	m.sendOnStop = false
+	if (turnInterrupted || err != nil) && !confirmed || len(m.queued) == 0 {
 		return nil
 	}
 	text := m.queued[0]
@@ -1328,15 +1457,26 @@ func (m *model) flushQueued(turnInterrupted bool, err error) tea.Cmd {
 	return m.sendPrompt(text)
 }
 
-// A stopped compaction leaves the queue for the user to confirm.
 func (m *model) updateCompaction() (tea.Model, tea.Cmd) {
+	m.drainToolEvents()
+	last := m.chatLog.Last()
+	failed := last != nil && strings.HasPrefix(last.text, summaryFailedNotice)
 	cancelled := m.stopping
 	if m.cancelSend != nil {
 		m.cancelSend()
 	}
 	m.compacting, m.compactingAt, m.cancelSend, m.stopping = false, time.Time{}, nil, false
-	if cancelled {
+	usage, known := sessionUsage(m.session)
+	switch {
+	case cancelled:
 		m.chatLog.Append(message{role: "tool", text: "⏹ compaction cancelled"})
+	case failed && usage.LatestPromptTokens+usage.LatestCompletionTokens == m.usage.LatestPromptTokens+m.usage.LatestCompletionTokens:
+		// The notice above says so.
+	case known && usage.LatestPromptTokens != m.usage.LatestPromptTokens:
+		m.usage = usage
+		m.chatLog.Append(message{role: "tool", text: "context after compaction, estimated: " + strings.TrimPrefix(contextUsageLine(usage), "context: ")})
+	case known && usage.LatestPromptTokens > 0:
+		m.chatLog.Append(message{role: "tool", text: "nothing old enough to compact"})
 	}
 	return m, m.flushQueued(cancelled, nil)
 }

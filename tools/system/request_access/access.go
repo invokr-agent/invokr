@@ -167,13 +167,13 @@ func refused(path string) error {
 	if path == "/" {
 		return errors.New("the filesystem root cannot be opened to the agent")
 	}
-	if home, _ := os.UserHomeDir(); home != "" && path == filepath.Clean(home) {
-		return errors.New("the home directory itself cannot be opened to the agent; ask for the one directory inside it that you need")
+	if home, _ := os.UserHomeDir(); home != "" && under(filepath.Clean(home), path) {
+		return errors.New("the home directory, or a directory that holds it, cannot be opened to the agent; ask for the one directory inside it that you need")
 	}
 	ownDirs := []string{config.InvokrHomeDir(), filepath.Dir(config.DefaultConfigPath())}
 	for _, dir := range ownDirs {
-		if dir = filepath.Clean(dir); dir != "" && under(path, dir) {
-			return fmt.Errorf("path is inside Invokr's own configuration directory %s, which cannot be opened to the agent", dir)
+		if dir = filepath.Clean(dir); dir != "" && (under(path, dir) || under(dir, path)) {
+			return fmt.Errorf("path is or holds Invokr's own configuration directory %s, which cannot be opened to the agent", dir)
 		}
 	}
 	if banned := bannedTree(path); banned != "" {

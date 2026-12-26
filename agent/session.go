@@ -238,12 +238,14 @@ func (s *Session) ResumeTranscript(transcript []turn.TranscriptMessage) error {
 	return nil
 }
 
+const interruptedReply = "[interrupted by the user before an answer]"
+
 // resumedAssistantText replays the persisted tool ledger alongside the assistant
 // text so a resumed session sees what actually ran, not just the model's prose
 // about it (ADR 0001).
 func resumedAssistantText(item turn.TranscriptMessage) string {
 	if item.Interrupted && strings.TrimSpace(item.Text) == "" {
-		item.Text = "[interrupted by the user before an answer]"
+		item.Text = interruptedReply
 	}
 	text := turn.AppendToolOutcomeGuard(item.Text, item.ToolCalls)
 	text = turn.AppendHistoricalExecution(text, item.ExecutionEvidence)

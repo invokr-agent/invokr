@@ -2,6 +2,7 @@ package agentui
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -127,5 +128,25 @@ func TestCodeBlockKeepsTabIndentation(t *testing.T) {
 	got := ansi.Strip(renderMarkdown("```go\nfunc Mul(a, b int) int {\n\treturn a * b\n}\n```", 80))
 	if !strings.Contains(got, "    return a * b") {
 		t.Fatalf("code block = %q, want the body indented", got)
+	}
+}
+
+func TestParagraphsOfAListItemStayApart(t *testing.T) {
+	source := "1. **First**\n\n   Its text.\n\n   More text.\n2. Second\n\n   ```go\n   x := 1\n\n   y := 2\n   ```\n\n   After code.\n\nOutside.\n\nThe end."
+	got := ansi.Strip(renderMarkdown(source, 60))
+	for _, glued := range []string{"FirstIts", "text.More", "Outside.The", "\\"} {
+		if strings.Contains(got, glued) {
+			t.Errorf("%q in:\n%s", glued, got)
+		}
+	}
+	for _, line := range []string{"1. First", "Its text.", "More text.", "2. Second", "x := 1", "After code."} {
+		if !slices.ContainsFunc(strings.Split(got, "\n"), func(row string) bool { return strings.TrimSpace(row) == line }) {
+			t.Errorf("no row %q in:\n%s", line, got)
+		}
+	}
+	for _, same := range []string{"- a\n- b", "- a\n\n- b", "```\n- a\n\n  b\n```", "one\n\ntwo"} {
+		if changed := breakItemParagraphs(same); changed != same {
+			t.Errorf("%q became %q", same, changed)
+		}
 	}
 }

@@ -371,6 +371,9 @@ func runLine(dispatcher events.Dispatcher, ctx context.Context, plan preparedShe
 		res.Truncated = true
 		hint = `shell exited but a background process kept output pipes open; capture stopped and output may be incomplete. Use the tmux tool for long-running commands: {"action":"open","command":"<your command>"}`
 	}
+	if res.ExitCode != 0 {
+		hint = strutil.FirstNonEmpty(hint, SigningHint(res.Stderr))
+	}
 	if res.TimedOut {
 		hint = timeoutHint(plan.timeoutMS)
 	}

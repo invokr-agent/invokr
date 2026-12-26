@@ -90,6 +90,8 @@ func (m *model) trackUsage(ev events.Event) {
 	m.usage, m.hasUsage = *ev.Usage, true
 }
 
+const summaryFailedNotice = "context summarization failed;"
+
 func (m *model) trackCompaction(ev events.Event) {
 	if ev.Type != events.EventNotice || ev.Notice == nil {
 		return
@@ -100,7 +102,7 @@ func (m *model) trackCompaction(ev events.Event) {
 		if m.compactingAt.IsZero() {
 			m.compactingAt = time.Now()
 		}
-	case ev.Notice.Text == "context compaction complete", strings.HasPrefix(ev.Notice.Text, "context summarization failed;"):
+	case ev.Notice.Text == "context compaction complete", strings.HasPrefix(ev.Notice.Text, summaryFailedNotice):
 		m.compactingAt = time.Time{}
 	}
 }

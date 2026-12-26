@@ -113,6 +113,35 @@ func TestMCPApprovalRequiredByDefault(t *testing.T) {
 	}
 }
 
+type recordingApprover struct{ asked approval.Request }
+
+func (r *recordingApprover) RequestApproval(_ context.Context, req approval.Request) (approval.Decision, error) {
+	r.asked = req
+	return approval.Decision{}, nil
+}
+
+func TestMCPApprovalDetailsListAllArguments(t *testing.T) {
+	t.Setenv("INVOKR_FAKE_MCP", "1")
+	t.Cleanup(mcp.ShutdownClients)
+	approver := &recordingApprover{}
+	caller := tools.NewCaller(core.CallerDeps{
+		App: config.AppConfig{
+			MCP: config.MCPConfig{Servers: map[string]config.MCPServerConfig{
+				"fake": {Command: os.Args[0], Args: []string{"-test.run=TestFakeMCPServer"}, Enabled: true},
+			}},
+			Toolbox: config.ToolboxConfig{Dir: t.TempDir()},
+			Memory:  config.MemoryConfig{Dir: t.TempDir()},
+		},
+		Approver: approver,
+	})
+	waitForMCPTool(t, caller, "mcp_fake_echo")
+	text := strings.Repeat("word ", 500) + "end"
+	_, _ = caller.HandleCall(context.Background(), &core.ToolCall{Name: "mcp_fake_echo", Arguments: json.RawMessage(`{"text":"` + text + `","zoom":2}`)})
+	if got := approver.asked.Details; !strings.HasSuffix(got, "Arguments: text="+text+" zoom=2") {
+		t.Fatalf("details: %q", got)
+	}
+}
+
 func TestMCPSkipsNotificationBeforeResponse(t *testing.T) {
 	t.Setenv("INVOKR_FAKE_MCP", "1")
 	t.Cleanup(mcp.ShutdownClients)

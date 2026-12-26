@@ -116,7 +116,8 @@ func dynamicTool(serverName string, server config.MCPServerConfig, tool mcpTool,
 			if err != nil {
 				return "", fmt.Errorf("parse MCP tool arguments: %w", err)
 			}
-			req := approval.Request{Tool: spec.Name, Tier: "mcp_tool", Summary: "Call MCP tool", Details: "Server: " + serverName + "\nTool: " + tool.Name, Subject: mcpArgsSubject(args), Network: true}
+			subject := mcpArgsSubject(args)
+			req := approval.Request{Tool: spec.Name, Tier: "mcp_tool", Summary: "Call MCP tool", Details: "Server: " + serverName + "\nTool: " + tool.Name + "\nArguments: " + subject, Subject: subject, Network: true}
 			decision := core.Ask(req)
 			if mode == constants.ApprovalPolicyAuto {
 				decision = core.Automatic(req)

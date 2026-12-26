@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -101,12 +102,14 @@ func (b *contextBudget) Prepare(ctx context.Context, sessionID string, messages 
 // "context could not be reduced".
 func (b *contextBudget) compact(ctx context.Context, sessionID string, messages []inference.Message, plan retentionPlan, state contextWindowState, windowSize, percent int64) ([]inference.Message, contextWindowState) {
 	events.Notice(ctx, b.events, sessionID, b.parentSessionID, "context compaction in progress")
+	original := messages
 	target := elisionBudget(messages, state, windowSize, max(1, min(b.warningThreshold(), b.compactThreshold())-15))
 	var elided bool
 	// A prefetched summary for this segment needs no summarizer call, so the
 	// over-window transcript can go straight to it; eliding first would change
 	// the segment and throw the prefetched work away.
-	if percent >= 100 && !b.summaryPrefetched(ctx, messages, plan) {
+	// A cancel while waiting for it is not a missing summary.
+	if percent >= 100 && !b.summaryPrefetched(ctx, messages, plan) && !errors.Is(ctx.Err(), context.Canceled) {
 		messages, plan, elided = b.elideFirst(ctx, sessionID, messages, plan, state, windowSize)
 		// Elision alone can leave nothing to summarize; that is a completed
 		// compaction, not a summarizer failure.
@@ -119,6 +122,10 @@ func (b *contextBudget) compact(ctx context.Context, sessionID string, messages 
 	if err == nil {
 		events.Notice(ctx, b.events, sessionID, b.parentSessionID, "context compaction complete")
 		return b.afterCompaction(compacted, state, windowSize, true, target)
+	}
+	// Stopped by the user, not failed: eliding would lose history for nothing.
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return original, state
 	}
 	b.logger.Warn("context summarization failed; eliding old tool output", zap.Error(err))
 	before := estimatedMessageTokens(messages)

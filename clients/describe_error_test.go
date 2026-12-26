@@ -33,6 +33,12 @@ func TestDescribeError(t *testing.T) {
 		{"400", &inference.Error{Kind: inference.KindInvalidRequest, Status: 400, Message: "bad field"},
 			"rejected the request (HTTP 400): bad field.", nil},
 		{"auth", &inference.Error{Kind: inference.KindAuth, Status: 401}, "rejected the credentials (HTTP 401)", nil},
+		{"full stop", &inference.Error{Kind: inference.KindRateLimit, Status: 429, Message: "invalid_request_error: Try again in 20s."},
+			"requests (HTTP 429): Try again in 20s. Wait a moment", []string{"..", "invalid_request_error"}},
+		{"403", &inference.Error{Kind: inference.KindAuth, Status: 403, Message: "no access"},
+			"refused access (HTTP 403): no access. Check that the API key", []string{"rejected the credentials"}},
+		{"html page", &inference.Error{Kind: inference.KindUnavailable, Status: 502, Message: "server_error: <html><body>Bad Gateway</body></html>"},
+			"returned an error (HTTP 502). Try again", []string{"<"}},
 		{"plain", errors.New("something else"), "something else", nil},
 	}
 	for _, c := range cases {

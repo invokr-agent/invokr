@@ -1,0 +1,24 @@
+{
+  "syntax": "catppuccin-mocha",
+  "colors": {
+    "background": "#1e1e2e",
+    "text": "#cdd6f4",
+    "thinking": "#bac2de",
+    "muted": "#a6adc8",
+    "border": "#6c7086",
+    "brand": "#89b4fa",
+    "accent": "#cba6f7",
+    "ok": "#a6e3a1",
+    "warn": "#f9e2af",
+    "error": "#f38ba8",
+    "notice": "#94e2d5",
+    "chip": "#2d2d3f",
+    "selection": "#272b3f",
+    "diff_add": "#283238",
+    "diff_del": "#38283a",
+    "gradient_1": "#cba6f7",
+    "gradient_2": "#baabf8",
+    "gradient_3": "#a0b0fa",
+    "gradient_4": "#89b4fa"
+  }
+}

@@ -107,7 +107,7 @@ func TestDecisionKeyAnswersTheShownRequest(t *testing.T) {
 			m.View()
 		}
 		m.approvals.quietUntil = time.Time{} // settled
-		m.updateKey(testTextKey(tc.key))     //nolint:errcheck
+		pressAnswer(m, tc.key)
 		left, grants := m.approvalQueue.Snapshot(), m.grants.List()
 		if len(left) != 1 || left[0].Pending.CallID != "call-1" || (<-third == nil) != tc.approved {
 			t.Fatalf("%+v: the key did not answer the shown request, left: %+v", tc, left)
@@ -131,7 +131,7 @@ func TestDecisionKeyIgnoresARequestThatWasNotDrawn(t *testing.T) {
 	m.approvalQueue.Decide(m.approvals.selected, approval.Decision{}) // answered elsewhere
 	go ask()
 	waitForQueueLen(t, m.approvalQueue, 1)
-	m.updateKey(testTextKey("y")) //nolint:errcheck
+	pressAnswer(m, "y")
 	if m.approvalQueue.Len() != 1 {
 		t.Fatal("the key answered a request that was never on screen")
 	}
@@ -157,7 +157,7 @@ func TestDecisionKeysNeedQuiet(t *testing.T) {
 		t.Helper()
 		for _, r := range keys {
 			clock = clock.Add(pace)
-			m.updateKey(testTextKey(string(r))) //nolint:errcheck
+			pressAnswer(m, string(r))
 			m.View()
 		}
 		if got := m.approvalQueue.Len(); got != left {
@@ -221,7 +221,7 @@ func TestPanelStartsWithTheFirstCallOfAStep(t *testing.T) {
 	}
 	for _, want := range []string{"1", "2", "3"} {
 		settlePanel(m)
-		m.updateKey(testTextKey("y")) //nolint:errcheck
+		pressAnswer(m, "y")
 		if got := <-answered; got != want {
 			t.Fatalf("y answered call %s, want %s", got, want)
 		}
@@ -247,16 +247,24 @@ func TestDecisionKeyWaitsForAPanelTheUserHasSeen(t *testing.T) {
 	press := func(after time.Duration, left int) {
 		t.Helper()
 		clock = clock.Add(after)
-		m.updateKey(testTextKey("y")) //nolint:errcheck
+		pressAnswer(m, "y")
 		if got := m.approvalQueue.Len(); got != left {
 			t.Fatalf("%d requests left, want %d", got, left)
+		}
+	}
+	explained := func(want bool) {
+		t.Helper()
+		if got := strings.Contains(ansi.Strip(m.View().Content), "did not count"); got != want {
+			t.Fatalf("said that the key did not count = %v, want %v", got, want)
 		}
 	}
 	ask(2, 1)
 	clock = clock.Add(2 * time.Second)
 	ask(1, 2) // takes the place of call 2
 	press(400*time.Millisecond, 2)
+	explained(true)
 	press(textSettle, 1)
+	explained(false)
 	press(400*time.Millisecond, 0)
 
 	for range 60 {
@@ -290,5 +298,29 @@ func TestShellApprovalShowsItsReason(t *testing.T) {
 	req.Reason = strings.Repeat("reason ", 100)
 	if lines := approvalWhyLines(drawableRequest(req), req.Subject, 4, 40); len(lines) != 4 || !strings.Contains(lines[3], "… (v for full)") {
 		t.Fatalf("a long reason must be cut with a mark, got:\n%s", strings.Join(lines, "\n"))
+	}
+}
+
+func TestOpenDetailsMakeRoomForALongCommand(t *testing.T) {
+	command := strings.Repeat("echo a-line-of-a-long-command\n", 20) + "echo end"
+	req := approval.Request{Tool: "shell", Subject: command, Details: "Command: " + command}
+	if closed := ansi.Strip(panelFor(false, 100, req)); !strings.Contains(closed, "(v for full)") || !strings.Contains(closed, "v details") {
+		t.Errorf("closed:\n%s", closed)
+	}
+	open := ansi.Strip(panelFor(true, 100, req))
+	if strings.Contains(open, "(v for full)") || !strings.Contains(open, "v hide details") {
+		t.Errorf("open:\n%s", open)
+	}
+	if preview, _, _ := strings.Cut(open, "Details:"); strings.Count(preview, "echo") != 2 {
+		t.Errorf("want two rows of the command above the details:\n%s", open)
+	}
+	small := renderApprovalQueuePanel([]approval.QueueItem{{Pending: approval.Pending{Request: req}}}, 0, true, 0, 2, defaultKeyMap(false), help.New(), 100)
+	if preview, _, _ := strings.Cut(ansi.Strip(small), "Details:"); strings.Count(preview, "echo") != 2 {
+		t.Errorf("want two rows of the command in a small window:\n%s", small)
+	}
+	// Not in the details, so the panel is the only place that shows it.
+	req.Details = "Server: x"
+	if open := ansi.Strip(panelFor(true, 100, req)); strings.Count(open, "echo") < 5 {
+		t.Errorf("open, command not in the details:\n%s", open)
 	}
 }

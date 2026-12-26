@@ -31,6 +31,7 @@ const (
 	setupTab        = 4
 	modelOptionsTab = 5
 	currentProfile  = "(current)"
+	themeField      = "theme"
 )
 
 var reasoningLevels = []string{"default", "none", "minimal", "low", "medium", "high", "xhigh", "max"}
@@ -61,7 +62,7 @@ type settingsPanel struct {
 func runSettingsCommand(m *model, _ string, _ []string) tea.Cmd { return m.openSettings() }
 
 func settingsPlainText(turn.Session, []string) string {
-	return "the settings panel is TUI-only; use /usage, /mode, /publishing, /network, /model, /reasoning, /profile, /progress (Mouse, Notify and Syntax theme are TUI-only settings edits)"
+	return "the settings panel is TUI-only; use /usage, /mode, /publishing, /network, /model, /reasoning, /profile, /progress (Theme, Mouse, Notify and Syntax theme are TUI-only settings edits)"
 }
 
 func (m *model) openSettings() tea.Cmd {
@@ -77,8 +78,12 @@ func (m *model) openSettings() tea.Cmd {
 func (m *model) buildSettingsTab(tab int) tea.Cmd {
 	m.settings.fields[tab] = nil
 	build := [...]func(*model) []huh.Field{(*model).viewSettings, (*model).sessionSettings, (*model).autoSettings, (*model).profileSettings, (*model).setupSettings, (*model).modelOptionsSettings}[tab]
-	form := huh.NewForm(huh.NewGroup(build(m)...)).WithShowHelp(false).WithTheme(huh.ThemeFunc(huh.ThemeCharm)).WithWidth(max(20, m.settingsWidth()-4))
+	form := huh.NewForm(huh.NewGroup(build(m)...)).WithShowHelp(false).WithTheme(huh.ThemeFunc(settingsStyles)).WithWidth(max(20, m.settingsWidth()-4))
 	m.settings.forms[tab] = form
+	// With the theme list the View form is taller than a short terminal: scroll it.
+	if inside := m.height - 6; tab == 0 && lipgloss.Height(form.View()) > inside {
+		form.WithHeight(inside)
+	}
 	return form.Init()
 }
 
@@ -100,7 +105,12 @@ func (m *model) updateSettings(msg tea.Msg) tea.Cmd {
 		switch k.String() {
 		case "esc":
 			p.open = false
+			m.endPreview(false)
 			return nil
+		case "enter":
+			if p.tab == 0 {
+				m.endPreview(true)
+			}
 		case "ctrl+left", "ctrl+right":
 			step := map[bool]int{true: 1, false: len(settingsTitles) - 1}[k.String() == "ctrl+right"]
 			p.tab = (p.tab + step) % len(settingsTitles)
@@ -131,6 +141,8 @@ func (m *model) updateSettings(msg tea.Msg) tea.Cmd {
 
 func (m *model) saveSettingsTab(tab int) {
 	switch tab {
+	case 0:
+		m.endPreview(false) // the form starts over on the saved theme
 	case setupTab:
 		if m.settings.setup.save || m.settings.setup.resetTemplates {
 			m.saveSetup()
@@ -178,7 +190,9 @@ func argSetter(set func(*model, []string)) func(*model, string) {
 
 func (m *model) viewSettings() []huh.Field {
 	hints := map[bool]string{false: "show", true: "hide"}[m.hideHints]
+	themes := m.choice(0, "Theme", savedTheme(), ui.ThemeNames(themesDir()), (*model).showTheme).(*huh.Select[string])
 	return []huh.Field{
+		themes.Inline(false).Height(8).Description("↑/↓ preview · enter keep · esc go back").Key(themeField),
 		m.choice(0, "Mouse", m.mouseMode.String(), mouseModeNames, argSetter((*model).setMouseMode)),
 		m.choice(0, "Notify", m.notify.mode.String(), notifyModeNames, argSetter((*model).setNotifyMode)),
 		m.choice(0, "Tool progress", m.chatLog.toolProgress.String(), progressModeNames, argSetter((*model).setProgress)),

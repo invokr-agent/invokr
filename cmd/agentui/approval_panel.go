@@ -15,7 +15,13 @@ import (
 const (
 	panelSettle = 300 * time.Millisecond
 	textSettle  = time.Second
+	// answerHold is how long a letter waits for more text before it decides.
+	// Shorter than panelSettle, so a series of answers needs no longer pauses.
+	answerHold = 250 * time.Millisecond
 )
+
+// heldKey is a decision letter that may turn out to be the start of a text.
+type heldKey struct{ key tea.KeyPressMsg }
 
 // approvalPanel holds the batch-approval-queue paging state: which item is
 // selected and whether its details are expanded. It has no knowledge of the
@@ -33,6 +39,9 @@ type approvalPanel struct {
 	settled    bool      // the key being handled came after enough quiet
 	keyed      bool      // a key was pressed since selected appeared
 	answered   bool      // the user decided selected, so the next one is expected
+	tooEarly   bool      // the last key was a decision that did not count
+	held       *heldKey  // decides after answerHold, nil if none
+	typing     bool      // text goes to the input box: more of it followed held
 	now        func() time.Time
 }
 
@@ -41,6 +50,7 @@ type approvalPanel struct {
 func (p *approvalPanel) Press(msg tea.KeyPressMsg, decision bool) {
 	text := msg.Text != "" || msg.Code == tea.KeyEnter
 	p.settled, p.keyed = !p.now().Before(p.quietUntil), true
+	p.tooEarly = decision && !p.settled
 	if text && (!decision || !p.settled) {
 		p.wait(textSettle)
 	}
@@ -72,7 +82,9 @@ func (p *approvalPanel) Show(items []approval.QueueItem) {
 			next = at
 		}
 	}
+	typing, dropped := p.now().Before(p.quietUntil), false
 	if !slices.Equal(ids, p.drawn) {
+		p.held, dropped = nil, p.held != nil // it was meant for what stood there before
 		p.drawn = ids
 		p.wait(panelSettle)
 	}
@@ -81,7 +93,12 @@ func (p *approvalPanel) Show(items []approval.QueueItem) {
 			p.wait(textSettle)
 		}
 		p.cursor, p.selected, p.keyed, p.answered = next, ids[next], false, false
+		p.tooEarly = false
+		p.typing = p.typing && typing
 		p.Collapse()
+	}
+	if dropped {
+		p.tooEarly = true
 	}
 }
 

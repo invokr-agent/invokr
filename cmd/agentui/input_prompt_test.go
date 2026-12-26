@@ -1,7 +1,10 @@
 package agentui
 
 import (
+	"context"
 	"github.com/invokr-agent/invokr/capability/approval"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -131,5 +134,45 @@ func TestShiftTabCyclesApprovalMode(t *testing.T) {
 	}
 	if got := ansi.Strip(m.statusRow()); !strings.Contains(got, "manual") {
 		t.Fatalf("status row missing manual mode: %q", got)
+	}
+}
+
+// The box behind an open window does not show its draft, so a paste must not
+// land there unseen and glue itself to the next prompt.
+func TestPasteStaysOutOfTheHiddenDraft(t *testing.T) {
+	png := filepath.Join(t.TempDir(), "shot.png")
+	if err := os.WriteFile(png, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, open := range map[string]func(*model){
+		"overlay":  func(m *model) { m.overlay.OpenFunc("usage", func(int) string { return "usage" }) },
+		"picker":   func(m *model) { m.palette.showPalette() },
+		"logs":     func(m *model) { m.logPanel.mode = modeLogs },
+		"settings": func(m *model) { m.openSettings() },
+	} {
+		m := newModel(context.Background(), &fakeSession{}, nil, nil, nil, false, nil, nil)
+		m.width, m.height = 80, 24
+		open(m)
+		_, _ = m.Update(tea.PasteMsg{Content: "up\n"})
+		if got := m.input.Value(); got != "" {
+			t.Errorf("%s: input = %q, want the paste kept out", name, got)
+		}
+		if name == "picker" && m.palette.list.Query() != "up" {
+			t.Errorf("picker filter = %q, want the paste", m.palette.list.Query())
+		}
+		if _, cmd := m.Update(tea.PasteMsg{Content: png}); name == "logs" && cmd != nil {
+			t.Error("logs: a pasted image path was attached unseen")
+		}
+	}
+	var picker listPicker
+	picker.show(nil, "", "")
+	picker.paste(strings.Repeat("x", 3*maxFilterPaste) + "\nsecond line")
+	if got := picker.list.Query(); got != strings.Repeat("x", maxFilterPaste) {
+		t.Errorf("picker filter = %q, want the first line, capped", got)
+	}
+	m := newModel(context.Background(), &fakeSession{}, nil, nil, nil, false, nil, nil)
+	_, _ = m.Update(tea.PasteMsg{Content: "hello"})
+	if m.input.Value() != "hello" {
+		t.Errorf("input = %q, want a paste into the open prompt to land", m.input.Value())
 	}
 }

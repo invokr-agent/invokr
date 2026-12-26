@@ -68,6 +68,7 @@ func TestSettingsEveryTabShowsTabHint(t *testing.T) {
 
 func TestSettingsViewFieldCallsSetter(t *testing.T) {
 	m := openSettingsModel(t)
+	m.settings.forms[0].NextField() // past the theme list
 	m.Update(testKey(tea.KeyRight)) // mouse: on -> off
 	if m.mouseMode != mouseOff {
 		t.Fatalf("mouse mode = %v, want off", m.mouseMode)

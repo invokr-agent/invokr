@@ -1,0 +1,24 @@
+{
+  "syntax": "gruvbox",
+  "colors": {
+    "background": "#1d2021",
+    "text": "#ebdbb2",
+    "thinking": "#d5c4a1",
+    "muted": "#bdae93",
+    "border": "#7c6f64",
+    "brand": "#fe8019",
+    "accent": "#83a598",
+    "ok": "#b8bb26",
+    "warn": "#fabd2f",
+    "error": "#fd7a56",
+    "notice": "#8ec07c",
+    "chip": "#2e2f2d",
+    "selection": "#322922",
+    "diff_add": "#2b2e1c",
+    "diff_del": "#3b2522",
+    "gradient_1": "#83a598",
+    "gradient_2": "#b39c76",
+    "gradient_3": "#e28e47",
+    "gradient_4": "#fe8019"
+  }
+}

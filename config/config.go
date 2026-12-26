@@ -88,10 +88,14 @@ func (c LSPConfig) withEnv() LSPConfig {
 }
 
 type UIConfig struct {
+	// Theme names a shipped theme or a file in ~/.invokr/themes; empty is the
+	// default look. Colors changes single colors of that theme.
+	Theme  string            `json:"theme,omitempty" env:"INVOKR_THEME"`
+	Colors map[string]string `json:"colors,omitempty"`
 	// SyntaxTheme names the chroma stylesheet fenced code is highlighted with.
-	// Empty picks one to match the terminal background. The names are chroma's
-	// own; markdown.SyntaxThemes lists them, and an unknown one falls back to
-	// the default rather than failing.
+	// Empty picks one to match the theme. The names are chroma's own;
+	// markdown.SyntaxThemes lists them, and an unknown one falls back to the
+	// default rather than failing.
 	SyntaxTheme string `json:"syntax_theme,omitempty" env:"INVOKR_SYNTAX_THEME"`
 	// Notify is the TUI attention-signal mode: "off" (default), "bell", or
 	// "desktop" (bell + OSC 9 notification + window-title marker). The /notify
@@ -326,10 +330,11 @@ type MemoryConfig struct {
 	Zerfoo     ZerfooMemoryConfig `json:"zerfoo,omitempty"`
 	RecallGate RecallGateConfig   `json:"recall_gate,omitempty"`
 	Forgetting ForgettingConfig   `json:"forgetting,omitempty"`
-	// DisableSessionTitles turns off the one short model call made at shutdown
-	// to label a session for the --resume picker. Zero value keeps titles on;
-	// set it when that per-run cost is unwanted (or to keep a scripted provider
-	// from seeing the extra call).
+	// DisableSessionTitles turns off the label a session gets after its first
+	// turn. It takes one short background model call, except on a local
+	// provider, where the first user line is the title. Zero value keeps titles
+	// on; set it when that cost is unwanted (or to keep a scripted provider from
+	// seeing the extra call).
 	DisableSessionTitles bool `json:"disable_session_titles,omitempty" env:"INVOKR_MEMORY_DISABLE_SESSION_TITLES"`
 }
 

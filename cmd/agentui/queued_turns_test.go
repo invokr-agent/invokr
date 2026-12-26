@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/invokr-agent/invokr/platform/events"
 
@@ -225,5 +226,27 @@ func TestModel_InterruptSavesSteeredMessages(t *testing.T) {
 	m.saveInterrupted()
 	if fmt.Sprint(saved) != "[task also this]" {
 		t.Fatalf("saved = %v, want the prompt then the steered message", saved)
+	}
+}
+
+// During a compaction the queue line names it and its way out, and the esc it
+// offers sends the message; ctrl+c still only stops.
+func TestModel_EscDuringCompactionSendsTheQueue(t *testing.T) {
+	for _, tc := range []struct {
+		key  tea.KeyPressMsg
+		left int
+	}{{testKey(tea.KeyEscape), 0}, {testModifiedKey('c', tea.ModCtrl), 1}} {
+		m := newModel(context.Background(), &fakeSession{}, nil, nil, nil, false, &fakePromptHistory{}, nil)
+		m.sending, m.compactingAt = true, time.Now()
+		m.queued = []string{"later"}
+		m.cancelSend = func() {}
+		if line := m.queuedArea(); !strings.Contains(line, "chat is compacted") || !strings.Contains(line, "esc stops the turn and sends it now") {
+			t.Fatalf("queue line = %q, want the compaction and its key", line)
+		}
+		_, _ = m.updateKey(tc.key)
+		_, _ = m.Update(responseMsg{err: context.Canceled})
+		if len(m.queued) != tc.left || m.sending != (tc.left == 0) || m.sendOnStop {
+			t.Fatalf("%s: queued = %v, sending = %v, want %d left", tc.key, m.queued, m.sending, tc.left)
+		}
 	}
 }

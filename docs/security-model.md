@@ -515,7 +515,8 @@ grants file state.
 ## Git push
 
 `git_write` with `op: push` is the only way the agent pushes. The shell sandbox
-mounts neither `~/.ssh` nor the ssh-agent socket, so a sandboxed shell
+mounts neither `~/.ssh` nor the user's ssh-agent socket (with a stored git
+identity, git gets a separate agent that only signs git objects), so a sandboxed shell
 `git push` is refused up front with a pointer to `git_write`. The push runs
 host git, outside the sandbox, so the user's keys, agent, `known_hosts` and
 credential helpers work without ever entering the model's shell. It only ever
