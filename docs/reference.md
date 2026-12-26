@@ -70,7 +70,7 @@ In the TUI, batched approvals collect in one panel. Keys:
 `y` yes, `a` always, `n` no, `v` details, `Y` yes all, `N`/`esc` no all.
 `a` stores a standing grant for 24 hours in this project, so it also covers later calls.
 `↑/↓` move between requests. A key decides only 0.3 s after a change of the panel or another key, and 1 s after typed text. Shift+Tab cycles Manual → Auto → Plan; `/mode manual|auto|plan`
-selects one directly (`/approvals` is an alias). Auto approves workspace edits
+selects one directly. Auto approves workspace edits
 and confined execution. Plan permits inspection and verification with read-only
 sources. `/publishing ask|allow` controls recognized publishing in Auto.
 `/reads workspace|ask` sets whether `read` and `file_search` may reach paths

@@ -66,7 +66,8 @@ type commandSpec struct {
 	skill                bool // submits the skill's instructions as a turn
 }
 
-var commandRegistry []commandSpec
+// olderCommands still run when typed, but no list shows them.
+var commandRegistry, olderCommands []commandSpec
 
 func init() {
 	commandRegistry = []commandSpec{
@@ -78,7 +79,6 @@ func init() {
 		{name: "clear", usage: "/clear", summary: "start a new session (keep saved history and memory)", handler: runClearCommand},
 		{name: "compact", usage: "/compact", summary: "compact context now (mid-turn: before the next model call)", handler: runCompactCommand, plain: compactPlain},
 		{name: "agents", usage: "/agents", summary: "list custom agents", handler: runBackendCommand, plain: runPlainBackend, needsBackend: true},
-		{name: "approvals", usage: "/approvals [manual|auto|plan]", summary: "alias for /mode", handler: voidCmd((*model).setApprovalMode)},
 		{name: "publishing", usage: "/publishing [ask|allow]", summary: "publishing permission for this Auto session", handler: voidCmd((*model).setPublishing)},
 		{name: "network", usage: "/network [ask|allow]", summary: "network access without asking for this Auto session", handler: voidCmd((*model).setAutoNetwork)},
 		{name: "reads", usage: "/reads [workspace|ask]", summary: "reads outside the workspace: refuse, or ask each time (this session)", handler: voidCmd((*model).setReads)},
@@ -103,6 +103,9 @@ func init() {
 		{name: "retry", usage: "/retry", summary: "retry the last prompt", handler: runRetryCommand},
 		{name: "skills", usage: "/skills [install [<name>]]", summary: "list skills, or install from the skill hubs", handler: runSkillsCommand, plain: runPlainBackend, needsBackend: true},
 		{name: "tools", usage: "/tools", summary: "list and toggle available tools", handler: runToolsCommand, plain: sessionText(plainToolsText)},
+	}
+	olderCommands = []commandSpec{
+		{name: "approvals", handler: voidCmd((*model).setApprovalMode)},
 	}
 	findCommand("help").plain = sessionText(func(turn.Session, []string) string { return plainCommandHelp() })
 }
@@ -186,8 +189,10 @@ const (
 )
 
 func findCommand(name string) *commandSpec {
-	if i := slices.IndexFunc(commandRegistry, func(spec commandSpec) bool { return spec.name == name }); i >= 0 {
-		return &commandRegistry[i]
+	for _, list := range [][]commandSpec{commandRegistry, olderCommands} {
+		if i := slices.IndexFunc(list, func(spec commandSpec) bool { return spec.name == name }); i >= 0 {
+			return &list[i]
+		}
 	}
 	return nil
 }
@@ -267,7 +272,7 @@ func (m *model) retryLast() tea.Cmd {
 	return cmd
 }
 
-// approvalModes is the cycle shift+tab walks, and the set /approvals accepts.
+// approvalModes is the cycle shift+tab walks, and the set /mode accepts.
 var approvalModes = []approval.Mode{approval.Manual, approval.Auto, approval.Plan}
 
 func (m *model) cycleApprovalMode() {

@@ -88,8 +88,8 @@ read every file in the project, `.env` included, like `code_interpreter`. Every 
 
 Pending approvals collect in a boxed queue (`APPROVAL  X of N`):
 `y` yes, `a` always (for 24 hours in this project; grants the first two words of the command, e.g. `go test *`, or exactly the shown JSON arguments of a tool call; the key line shows the pattern; shown only when a safe pattern exists), `n` no, `Y` yes-to-all, `N`/`esc` no-to-all, `v` details.
-Shift+Tab cycles Manual, Auto, and Plan; `/mode` selects one directly and
-`/approvals` is an alias. Auto approves workspace edits, local commits and
+Shift+Tab cycles Manual, Auto, and Plan; `/mode` selects one directly.
+Auto approves workspace edits, local commits and
 execution whose owner proves confinement. Protected edits, unconfined
 execution, network use and recognized publishing still ask, and confined work
 that did not ask for network runs without it. `/publishing allow` and

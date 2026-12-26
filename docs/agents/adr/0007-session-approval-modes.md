@@ -6,7 +6,7 @@ Status: accepted
 
 Issue #489 replaces `default` and `read-only` with Manual, Auto, and Plan.
 Shift+Tab cycles these modes; `/mode manual|auto|plan` selects one directly.
-`/approvals` remains an alias (`default` means Manual). Startup selection is
+`/approvals` still works when typed but is listed nowhere (`default` means Manual). Startup selection is
 `--mode manual|auto|plan`, supported by the TUI and `exec` only.
 
 | Mode | Behavior |
