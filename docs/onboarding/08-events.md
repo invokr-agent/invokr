@@ -24,6 +24,7 @@ queue, drop-on-full, drain-on-close).
 | `tool_started/completed/failed` | `ToolPayload` (id, name, args, duration, bytes, code, error) | turn processor → TUI blocks, exec JSONL |
 | `notice` | text | compaction, gateway retries, recall gate, jobs → UI status lines |
 | `assistant_delta` | text | streaming + final answers → UI |
+| `model_activity` | thinking text, or empty for other data | thinking count and "no output" in the status line |
 | `audit` | `AuditPayload` (action, tool, paths, outcome, details map) | every sensitive tool → (log/ledger) |
 | `toolbox_refresh_requested` | — | tool_search, create_tool → toolbox rescan |
 | `before/after_recall`, `before/after_save` | recall/save payloads | memory manager → (observability) |

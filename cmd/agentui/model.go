@@ -90,6 +90,7 @@ type model struct {
 	// heardAt is when the turn last showed signs of life (sent, or any
 	// streamed/tool event), so a silent server can be told from a busy one.
 	heardAt         time.Time
+	thinkingChars   int
 	compactingAt    time.Time
 	stopping        bool
 	sendOnStop      bool // esc stopped a compaction: the queue goes out next
@@ -942,6 +943,7 @@ func (m *model) drainToolEvents() {
 			m.trackSteered(ev)
 			m.trackCompaction(ev)
 			m.trackUsage(ev)
+			m.trackThinking(ev)
 			m.noteToolSuggestion(ev)
 		}
 	}
@@ -1331,7 +1333,7 @@ func (m *model) chatTail() string {
 		} else if m.chatLog.toolRunning() {
 			b.WriteString(renderRunning(m.spinner.View(), "running a tool", ui.Invokr.Info, m.sentAt, m.mainWidth()) + "\n\n")
 		} else {
-			b.WriteString(renderThinking(m.spinner.View(), m.sentAt, m.heardAt, m.mainWidth()) + "\n\n")
+			b.WriteString(renderThinking(m.spinner.View(), m.sentAt, m.heardAt, m.thinkingChars, m.mainWidth()) + "\n\n")
 		}
 	}
 	if m.approvalQueue != nil {
@@ -1426,7 +1428,7 @@ func (m *model) sendPrompt(text string) tea.Cmd {
 	m.chatLog.Append(message{role: "user", text: text})
 	m.sending = true
 	m.sentAt = time.Now()
-	m.heardAt = m.sentAt
+	m.heardAt, m.thinkingChars = m.sentAt, 0
 	m.userScrolled = false
 	m.syncChatViewport(true)
 

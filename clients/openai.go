@@ -125,7 +125,7 @@ func (c *Client) rebuild() {
 	if len(spec.Profiles) == 0 {
 		spec = c.defaultSpec()
 	}
-	driver, err := newRouterDriver(spec, c.httpClient(), c.StallTimeout, c.APIKey)
+	driver, err := newRouterDriver(spec, withActivity(c.httpClient()), c.StallTimeout, c.APIKey)
 	c.driver, c.buildErr = driver, err
 }
 
@@ -345,9 +345,10 @@ func (c *Client) Completion(ctx context.Context, req inference.Request) (*infere
 	return c.CompletionWithDeltas(ctx, req, nil)
 }
 
-// CompletionWithDeltas streams content fragments to onDelta while retaining
-// Completion's accumulated response contract.
-func (c *Client) CompletionWithDeltas(ctx context.Context, req inference.Request, onDelta func(string)) (*inference.Response, error) {
+// CompletionWithDeltas streams content and reasoning fragments to onEvent while
+// retaining Completion's accumulated response contract. An event without a kind
+// says that data arrived, which is all a growing tool call shows.
+func (c *Client) CompletionWithDeltas(ctx context.Context, req inference.Request, onEvent func(inference.Event)) (*inference.Response, error) {
 	// Once a fragment has reached the caller it has already been shown to the
 	// user, so a retry would duplicate visible text. Retrying is therefore
 	// confined to failures that happen before the first content delta.
@@ -355,12 +356,15 @@ func (c *Client) CompletionWithDeltas(ctx context.Context, req inference.Request
 	if err != nil {
 		return nil, err
 	}
+	if onEvent != nil {
+		ctx = context.WithValue(ctx, activityKey{}, func() { onEvent(inference.Event{}) })
+	}
 	var emitted bool
 	return c.retry(ctx, func() bool { return !emitted }, func(ctx context.Context) (*inference.Response, error) {
 		return driver.ChatStream(ctx, req, func(event inference.Event) error {
-			if onDelta != nil && event.Kind == inference.EventContent && event.Text != "" {
-				emitted = true
-				onDelta(event.Text)
+			if onEvent != nil && event.Text != "" {
+				emitted = emitted || event.Kind == inference.EventContent
+				onEvent(event)
 			}
 			return nil
 		})

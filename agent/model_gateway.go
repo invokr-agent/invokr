@@ -24,7 +24,7 @@ type oneShotCompleter interface {
 	CompletionOnce(context.Context, inference.Request) (*inference.Response, error)
 }
 type deltaCompleter interface {
-	CompletionWithDeltas(context.Context, inference.Request, func(string)) (*inference.Response, error)
+	CompletionWithDeltas(context.Context, inference.Request, func(inference.Event)) (*inference.Response, error)
 }
 
 // A small local model can run away generating an over-long tool call and hit
@@ -661,7 +661,13 @@ func (g *OpenAIModelGateway) requestCompletion(ctx context.Context, sessionID st
 		return resp, false, err
 	}
 	emitter := &safeDeltaEmitter{dispatch: func(text string) { events.Delta(ctx, g.events, sessionID, g.parentSessionID, text) }}
-	resp, err := provider.CompletionWithDeltas(ctx, req, emitter.emit)
+	resp, err := provider.CompletionWithDeltas(ctx, req, func(event inference.Event) {
+		if event.Kind == inference.EventContent {
+			emitter.emit(event.Text)
+		} else {
+			events.ModelActivity(ctx, g.events, sessionID, g.parentSessionID, event.Text)
+		}
+	})
 	emitter.close()
 	return resp, emitter.streamed, err
 }

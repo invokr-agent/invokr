@@ -1,8 +1,10 @@
 package agentui
 
 import (
+	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/invokr-agent/invokr/platform/events"
@@ -96,5 +98,32 @@ func TestApprovalNoticeGoesAboveItsTool(t *testing.T) {
 	c.insertAboveRunning("edit", message{role: "tool", text: "approval granted: edit"}, nil)
 	if c.messages[2].text != "approval granted: edit" {
 		t.Fatal("with no running block the notice is appended")
+	}
+}
+
+// TestThinkingCountsTokensWhileItRuns: arriving thinking keeps the status line
+// off "no output" and is counted; the answer ends the count.
+func TestThinkingCountsTokensWhileItRuns(t *testing.T) {
+	m := newModel(context.Background(), &fakeSession{}, nil, nil, nil, false, nil, nil)
+	m.width, m.sending = 100, true
+	m.sentAt = time.Now().Add(-110 * time.Second)
+	m.heardAt = m.sentAt
+	m.toolEvents = newToolEventQueue()
+	if got := ansi.Strip(m.chatTail()); !strings.Contains(got, "no output for 1m50s") {
+		t.Fatalf("silent server: %q", got)
+	}
+	activity := events.Event{Type: events.EventModelActivity, Delta: &events.AssistantDeltaPayload{Text: strings.Repeat("abcd", 1200)}}
+	if !isToolEvent(activity) {
+		t.Fatal("activity never reaches the model")
+	}
+	m.toolEvents.Push(activity)
+	m.drainToolEvents()
+	if got := ansi.Strip(m.chatTail()); !strings.Contains(got, "thinking ~1.2k tokens") || strings.Contains(got, "no output") {
+		t.Fatalf("thinking: %q", got)
+	}
+	m.toolEvents.Push(events.Event{Type: events.EventAssistantDelta, Delta: &events.AssistantDeltaPayload{Text: "Hi"}})
+	m.drainToolEvents()
+	if got := ansi.Strip(m.chatTail()); strings.Contains(got, "tokens") {
+		t.Fatalf("answering: %q", got)
 	}
 }

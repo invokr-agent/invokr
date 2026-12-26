@@ -158,12 +158,16 @@ func renderResponseHeader(width int) string {
 // mistaken for a slow one.
 const silentServerAfter = 30 * time.Second
 
-func renderThinking(frame string, since, heard time.Time, width int) string {
+func renderThinking(frame string, since, heard time.Time, chars, width int) string {
 	if !heard.IsZero() && time.Since(heard) >= silentServerAfter {
 		line := ui.Invokr.Warn.Render(frame + " waiting for the model server")
 		return wrapText(line+"   "+ui.Invokr.Muted.Render("no output for "+formatDuration(time.Since(heard))+" · esc to stop"), width)
 	}
-	return renderRunning(frame, "thinking", ui.Invokr.Info, since, width)
+	label := "thinking"
+	if chars > 0 {
+		label += " ~" + formatTokensCompact(int64(chars+3)/4) + " tokens"
+	}
+	return renderRunning(frame, label, ui.Invokr.Info, since, width)
 }
 
 // renderRunning is renderThinking's shape with a caller-chosen label and style,

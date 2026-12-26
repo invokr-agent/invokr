@@ -36,9 +36,9 @@ type deltaProvider struct {
 func (p *deltaProvider) Completion(context.Context, inference.Request) (*inference.Response, error) {
 	return p.resp, nil
 }
-func (p *deltaProvider) CompletionWithDeltas(_ context.Context, _ inference.Request, emit func(string)) (*inference.Response, error) {
+func (p *deltaProvider) CompletionWithDeltas(_ context.Context, _ inference.Request, emit func(inference.Event)) (*inference.Response, error) {
 	for _, delta := range p.deltas {
-		emit(delta)
+		emit(inference.Event{Kind: inference.EventContent, Text: delta})
 	}
 	return p.resp, nil
 }

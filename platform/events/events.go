@@ -28,6 +28,9 @@ const (
 	// EventSteered carries its text as a Notice.
 	EventSteered        EventType = "steered"
 	EventAssistantDelta EventType = "assistant_delta"
+	// EventModelActivity says the model server is sending. Its Delta holds the
+	// thinking that arrived, empty for data nobody shows (tool-call arguments).
+	EventModelActivity EventType = "model_activity"
 	// EventUsage carries the turn's running token usage, dispatched after every
 	// model call so a surface can meter the context window before the turn ends.
 	// It never replaces the final per-turn usage on EventAfterResponse.
@@ -228,6 +231,10 @@ func Delta(ctx context.Context, d Dispatcher, sessionID, parentSessionID, text s
 		return
 	}
 	emit(ctx, d, Event{Type: EventAssistantDelta, SessionID: sessionID, ParentSessionID: parentSessionID, Delta: &AssistantDeltaPayload{Text: text}})
+}
+
+func ModelActivity(ctx context.Context, d Dispatcher, sessionID, parentSessionID, thinking string) {
+	emit(ctx, d, Event{Type: EventModelActivity, SessionID: sessionID, ParentSessionID: parentSessionID, Delta: &AssistantDeltaPayload{Text: thinking}})
 }
 
 // Audit emits an audit event for sessionID, folding err into the payload's

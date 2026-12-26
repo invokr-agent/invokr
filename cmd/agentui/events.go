@@ -63,7 +63,7 @@ func registerToolEvents(eventBus events.Bus, session turn.Session, handle func(e
 
 func isToolEvent(ev events.Event) bool {
 	switch ev.Type {
-	case events.EventAssistantDelta:
+	case events.EventAssistantDelta, events.EventModelActivity:
 		return ev.Delta != nil
 	case events.EventNotice, events.EventSteered:
 		return ev.Notice != nil
@@ -88,6 +88,16 @@ func (m *model) trackUsage(ev events.Event) {
 		return
 	}
 	m.usage, m.hasUsage = *ev.Usage, true
+}
+
+// trackThinking sizes the thinking of the reply in flight for the status line;
+// the full text follows as one block when the reply is complete.
+func (m *model) trackThinking(ev events.Event) {
+	if ev.Type == events.EventModelActivity {
+		m.thinkingChars += len(ev.Delta.Text)
+	} else {
+		m.thinkingChars = 0
+	}
 }
 
 const summaryFailedNotice = "context summarization failed;"
