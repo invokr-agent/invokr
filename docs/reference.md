@@ -92,7 +92,9 @@ auto-approval persistent — see the security model page.
 Common environment overrides:
 
 - `INVOKR_BASE_URL=http://localhost:8080`
-- `INVOKR_MODEL=<model>` (unset: the first model the server lists)
+- `INVOKR_MODEL=<model>` (unset: the first model the server lists). `--model`,
+  `INVOKR_MODEL` and `/model` take any name, with a notice when the server does
+  not list it
 - `INVOKR_PROVIDER_API_KEY=...`: the key for the configured server (or
   `provider.api_key`). `OPENAI_API_KEY` is used for `https://api.openai.com`
   only; to send it to another server, set `INVOKR_PROVIDER_API_KEY="$OPENAI_API_KEY"`

@@ -83,8 +83,9 @@ type Services struct {
 	Commands        CommandBackend
 	Grants          *approval.Store
 	// ServerProblem describes why the start-up probe of the model server
-	// failed, in user words; empty when it answered. The run still starts,
-	// so a server that comes up a moment later just works.
+	// failed, or that it does not list the model, in user words; empty when all
+	// is well. The run still starts, so a server that comes up a moment later
+	// just works.
 	ServerProblem string
 }
 
@@ -279,17 +280,20 @@ func routerSpec(cfg config.RouterConfig) clients.RouterSpec {
 
 // resolveStartModel settles the model before the session exists so turn 1
 // already uses a served one. An explicitly requested model is never swapped
-// for whatever the provider lists: the run fails loudly instead. The probe's
-// failure comes back too, in user words, for the start-up notice.
+// for whatever the provider lists. The probe's failure, or a model that is not
+// listed, comes back in user words for the start-up notice.
 func resolveStartModel(app *config.AppConfig, opts Options, provider *clients.Client, l *zap.Logger) (string, error) {
-	if explicitModelSource(opts) != "" {
+	explicit := explicitModelSource(opts) != ""
+	if explicit && opts.ModelOptional {
 		return "", nil
 	}
-	var probeErr error
-	app.Provider.Model, probeErr = resolveModel(context.Background(), provider, app.Provider.Model, l.Named("runtime"))
-	problem := ""
-	if probeErr != nil {
-		problem = clients.DescribeError(probeErr)
+	served, probeErr := resolveModel(context.Background(), provider, app.Provider.Model, l.Named("runtime"))
+	problem := clients.DescribeError(probeErr)
+	if errors.Is(probeErr, errUnlisted) {
+		problem += map[bool]string{true: " It gets that name anyway.", false: " invokr uses " + served + " now."}[explicit]
+	}
+	if !explicit {
+		app.Provider.Model = served
 	}
 	switch {
 	case app.Provider.Model != "" || opts.ModelOptional:
@@ -300,8 +304,11 @@ func resolveStartModel(app *config.AppConfig, opts Options, provider *clients.Cl
 	return "", errors.New("no model configured; run invokr setup or pass --model")
 }
 
-// resolveModel also returns the probe's failure, so the caller can tell the
-// user the server is not answering before the first prompt does.
+// errUnlisted marks a configured model that the server's list lacks.
+var errUnlisted = errors.New("")
+
+// resolveModel also returns the probe's failure or errUnlisted, so the caller
+// can tell the user before the first prompt does.
 func resolveModel(ctx context.Context, provider *clients.Client, configured string, log *zap.Logger) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -315,14 +322,19 @@ func resolveModel(ctx context.Context, provider *clients.Client, configured stri
 	default:
 		return configured, nil // no list endpoint (404) or a server error: trust config
 	}
-	if len(models) == 0 || slices.Contains(models, configured) {
+	if len(models) == 0 {
 		return configured, nil
 	}
 	if configured != "" { // none configured is the default, not a fault
-		log.Warn("configured model unavailable, falling back",
+		unlisted := clients.UnlistedModel(configured, models)
+		if unlisted == "" {
+			return configured, nil
+		}
+		err = fmt.Errorf("%s%w", unlisted, errUnlisted)
+		log.Warn("configured model is not in the server's list",
 			zap.String("configured", configured), zap.String("fallback", models[0]))
 	}
-	return models[0], nil
+	return models[0], err
 }
 
 // Models load lazily on first use, so this does not download or load anything.

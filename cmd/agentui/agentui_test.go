@@ -1645,8 +1645,8 @@ func TestModel_SubmitModelSwitchSetsModel(t *testing.T) {
 
 	updated, cmd := m.Update(testKey(tea.KeyEnter))
 	got := updated.(*model)
-	if cmd != nil {
-		t.Fatalf("expected nil cmd, got non-nil")
+	if cmd == nil {
+		t.Fatalf("expected the check against the server's list")
 	}
 	if session.model != "new-model" {
 		t.Fatalf("expected model=new-model, got %q", session.model)

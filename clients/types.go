@@ -2,6 +2,9 @@ package clients
 
 import (
 	"context"
+	"fmt"
+	"slices"
+	"strings"
 
 	inference "github.com/rivt-ai/go-inference-router"
 )
@@ -38,4 +41,18 @@ type SummaryInput struct {
 
 type EmbeddingInput struct {
 	Texts []string
+}
+
+// UnlistedModel says that the server's list lacks model; "" when it is there or
+// the server gave no list. Only a notice: some servers take names they do not
+// list, so the server has the last word.
+func UnlistedModel(model string, served []string) string {
+	if len(served) == 0 || slices.Contains(served, model) || slices.Contains(served, model+":latest") { // Ollama's default tag
+		return ""
+	}
+	shown, more := served, ""
+	if len(served) > 8 {
+		shown, more = served[:8], fmt.Sprintf(" and %d more", len(served)-8)
+	}
+	return fmt.Sprintf("The model server does not list %q. It offers %s%s.", model, strings.Join(shown, ", "), more)
 }

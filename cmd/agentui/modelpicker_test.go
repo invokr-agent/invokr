@@ -106,3 +106,30 @@ func TestModelPickerEmptyListFallsBackToMessage(t *testing.T) {
 		t.Fatalf("expected the current model reported instead: %q", m.chatContent())
 	}
 }
+
+// /model takes any name, but says so when the server's list lacks it; a server
+// without a list raises no notice.
+func TestModelCommandChecksTheServersList(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		models []string
+		notice bool
+	}{{"typo", []string{"m1", "m2"}, true}, {"m2", []string{"m1", "m2"}, false}, {"llama3", []string{"llama3:latest"}, false}, {"any", nil, false}} {
+		session := &fakeSession{model: "m1", models: tc.models}
+		m := newModel(context.Background(), session, nil, nil, nil, false, nil, nil)
+		m.width, m.height = 120, 24
+		cmd, _ := m.runCommand("/model " + tc.name)
+		if session.model != tc.name {
+			t.Fatalf("model = %q, want %q", session.model, tc.name)
+		}
+		if msg := cmd(); msg != nil {
+			m.Update(msg)
+		}
+		if got := strings.Contains(ansi.Strip(m.chatContent()), "does not list"); got != tc.notice {
+			t.Errorf("%s of %v: notice %v, want %v", tc.name, tc.models, got, tc.notice)
+		}
+		if got := strings.Contains(plainModelText(session, []string{tc.name}), "does not list"); got != tc.notice {
+			t.Errorf("plain, %s of %v: notice %v, want %v", tc.name, tc.models, got, tc.notice)
+		}
+	}
+}

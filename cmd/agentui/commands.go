@@ -14,6 +14,7 @@ import (
 
 	humanize "github.com/dustin/go-humanize"
 
+	"github.com/invokr-agent/invokr/clients"
 	"github.com/invokr-agent/invokr/config"
 	"github.com/invokr-agent/invokr/constants"
 	"github.com/invokr-agent/invokr/platform/turn"
@@ -378,7 +379,9 @@ func plainModelText(session turn.Session, args []string) string {
 	}
 	if len(args) == 1 {
 		switchModelOnSession(session, args[0])
-		return "model set to " + args[0] + " (applies from next turn)"
+		ctx, cancel := context.WithTimeout(context.Background(), modelCheckTimeout)
+		defer cancel()
+		return strings.TrimSpace("model set to " + args[0] + " (applies from next turn)\n" + clients.UnlistedModel(args[0], fetchModelList(ctx, session).models))
 	}
 	var out strings.Builder
 	listModelsPlain(&out, session)

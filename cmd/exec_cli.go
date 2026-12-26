@@ -159,6 +159,9 @@ func runExecPrompt(ctx context.Context, s runtime.Services, out io.Writer, errOu
 	if opts.allowAll {
 		_, _ = fmt.Fprintln(errOut, newRenderer(errOut).danger("WARNING: --allow-all enables unattended arbitrary tool execution"))
 	}
+	if s.ServerProblem != "" {
+		_, _ = fmt.Fprintln(errOut, newRenderer(errOut).warn(s.ServerProblem))
+	}
 	stopApprovals := serveExecApprovals(s.Approvals, s.Grants, approval.NewTierPolicy(opts.allowAll, opts.allowTiers))
 	defer stopApprovals()
 	if opts.schemaPath != "" {

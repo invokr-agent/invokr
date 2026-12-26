@@ -1570,8 +1570,21 @@ func runModelCommand(m *model, text string, _ []string) tea.Cmd {
 	}
 	m.chatLog.Append(message{role: "tool", text: feedback})
 	m.syncChatViewport(true)
-	return nil
+	if name == "" {
+		return nil
+	}
+	ctx, sess := m.ctx, m.session
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(ctx, modelCheckTimeout)
+		defer cancel()
+		if notice := clients.UnlistedModel(name, fetchModelList(ctx, sess).models); notice != "" {
+			return commandResultMsg{text: notice}
+		}
+		return nil
+	}
 }
+
+const modelCheckTimeout = 5 * time.Second
 
 func (m *model) handleModelListMsg(msg modelListMsg) (*model, tea.Cmd) {
 	if m.settings.open {

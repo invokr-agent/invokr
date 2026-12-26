@@ -364,3 +364,39 @@ func TestBootstrapFailsWithoutAnyModel(t *testing.T) {
 		t.Fatalf("Bootstrap() error = %v, want no-model error", err)
 	}
 }
+
+// --model and a configured model are checked against the server's list; a
+// server without a list raises no notice.
+func TestStartModelIsCheckedAgainstTheList(t *testing.T) {
+	for _, tc := range []struct {
+		name, list string
+		flag       bool
+		model, say string
+	}{
+		{"flag, not listed", `{"data":[{"id":"a"},{"id":"b"}]}`, true, "typo", `does not list "typo". It offers a, b. It gets that name anyway.`},
+		{"config, not listed", `{"data":[{"id":"a"},{"id":"b"}]}`, false, "a", `does not list "typo". It offers a, b. invokr uses a now.`},
+		{"flag, listed", `{"data":[{"id":"typo"}]}`, true, "typo", ""},
+		{"flag, no list", "", true, "typo", ""},
+		{"config, no list", "", false, "typo", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("INVOKR_MODEL", "")
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.list == "" {
+					http.NotFound(w, r)
+					return
+				}
+				_, _ = w.Write([]byte(tc.list))
+			}))
+			defer srv.Close()
+			app := config.AppConfig{Provider: config.ProviderConfig{BaseURL: srv.URL, Model: "typo"}}
+			opts := Options{ModelFlagSet: tc.flag}
+			provider, app := newProvider(app, opts, zap.NewNop())
+			defer func() { _ = provider.Close() }()
+			notice, err := resolveStartModel(&app, opts, provider, zap.NewNop())
+			if err != nil || app.Provider.Model != tc.model || tc.say == "" && notice != "" || !strings.Contains(notice, tc.say) {
+				t.Fatalf("model %q, notice %q, err %v; want %q, %q", app.Provider.Model, notice, err, tc.model, tc.say)
+			}
+		})
+	}
+}

@@ -25,7 +25,7 @@ var ErrNewSession = errors.New("new session requested")
 
 type Params struct {
 	// ServerNotice is shown at the top of a fresh transcript when the model
-	// server did not answer the start-up probe.
+	// server did not answer the start-up probe or does not list the model.
 	ServerNotice  string
 	Session       turn.Session
 	Commands      CommandBackend
