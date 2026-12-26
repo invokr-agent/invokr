@@ -235,7 +235,9 @@ Defaults:
   fail-closed default: no rule means write tier, and within a rule anything
   unnamed stays write. `git status|diff|show|log|rev-parse|branch --list|stash list`
   are read-only; `git fetch|pull|clone` are network; `go version|list|vet|env`
-  (without `-w`/`-u`) and `gofmt` without `-w` are read-only. Flag-only
+  (without `-w`, `-u`, `-fix`, `-toolexec` or `-vettool`) and `gofmt` without `-w` are
+  read-only. A `GOFLAGS=` prefix with more than build-mode flags, or a variable that
+  picks a tool or its options (`CC`, `GOROOT`, `CGO_CFLAGS`, …), asks. Flag-only
   utilities stay read-only unless a flag or argument breaks the claim: write
   flags (`git log --output=…`), unlisted flags on allowlist-carrying rows
   (`find -delete`, `rg --pre`), and paths that leave the workspace

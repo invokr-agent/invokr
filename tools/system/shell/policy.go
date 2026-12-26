@@ -100,9 +100,9 @@ type policyWalker struct {
 	wsp      workspace.Policy
 	baseDir  string
 	pol      policy
-	// prefixAssigns names the build-tool variables set as a prefix on an
-	// allowed command in this line (see allowBuildPrefixes).
-	prefixAssigns []string
+	// prefixAssigns are the build-tool variables set as a prefix on an allowed
+	// command in this line (see allowBuildPrefixes).
+	prefixAssigns []*syntax.Assign
 	// sawBuiltin records a harmless builtin as the line's only command
 	// (`printf`, `test -f x`, `true`): the line runs something, so it must
 	// not be refused as empty.
@@ -843,6 +843,13 @@ var loaderVariables = []string{"PATH", "BASH_ENV", "ENV", "IFS", "PS4", "CDPATH"
 // assignment that would outlive the line.
 var buildToolVariables = []string{"GOFLAGS", "GOOS", "GOARCH", "CGO_ENABLED", "GOWORK", "GOPROXY", "NODE_ENV", "CI"}
 
+// plainGoFlag matches the GOFLAGS entries that only pick a build mode.
+var plainGoFlag = regexp.MustCompile(`^--?(mod=(mod|readonly|vendor)|tags=[\w.,]*|buildvcs=\w+|(count|p|parallel)=\d+|timeout=\w+|(v|x|n|a|race|msan|asan|cover|short|json|trimpath|failfast)(=\w+)?)$`)
+
+// toolchainVariable matches the names that select the tools, or the options
+// of the tools, that an otherwise read-only go, cargo, npm or rg command uses.
+var toolchainVariable = regexp.MustCompile(`^(GO(ROOT|TOOLDIR|TOOLCHAIN|ENV|CACHEPROG|AUTH)|GCCGO|GCCGOTOOLDIR|CC|CXX|FC|AR|PKG_CONFIG|CGO_(\w*FLAGS\w*)|GCC_EXEC_PREFIX|COMPILER_PATH|RUST(C|DOC|UP|FLAGS)\w*|CARGO\w*|(?i:npm_config_)\w*|RIPGREP_CONFIG_PATH|OPENSSL_\w+)$`)
+
 // libraryPathVariables tell an interpreter where to find *libraries*, not
 // which interpreter to run. `PYTHONPATH=. python3 tests.py` is the ordinary
 // way to run a script against the workspace package, and refusing it outright
@@ -861,15 +868,19 @@ func (w *policyWalker) allowBuildPrefixes(c *syntax.CallExpr) {
 		if a.Name == nil || a.Value == nil {
 			continue
 		}
-		if _, ok := literalWord(a.Value); !ok {
+		value, ok := literalWord(a.Value)
+		if !ok {
 			continue
+		}
+		if a.Name.Value == "GOFLAGS" && slices.ContainsFunc(strings.Fields(value), func(flag string) bool { return !plainGoFlag.MatchString(flag) }) {
+			w.ask(w.source(a), "sets go options invokr does not check; leave them out, or approve")
 		}
 		if slices.Contains(libraryPathVariables, a.Name.Value) {
 			w.demote(shellTierWrite, "sets "+a.Name.Value+" for one command")
 		} else if !slices.Contains(buildToolVariables, a.Name.Value) {
 			continue
 		}
-		w.prefixAssigns = append(w.prefixAssigns, a.Name.Value)
+		w.prefixAssigns = append(w.prefixAssigns, a)
 	}
 }
 
@@ -881,6 +892,9 @@ func (w *policyWalker) assign(a *syntax.Assign) error {
 		return nil
 	}
 	w.arithmetic(a, a.Index)
+	if slices.Contains(w.prefixAssigns, a) {
+		return nil
+	}
 	if a.Value != nil && slices.Contains(integerVariables, a.Name.Value) && plainArithmetic.MatchString(w.source(a.Value)) {
 		return nil
 	}
@@ -908,8 +922,8 @@ func (w *policyWalker) assignsVariable(name string) error {
 	// element 0 -- so a subscript reaches the same variable. Normalising here
 	// covers every caller rather than each spelling separately.
 	name, _, _ = strings.Cut(name, "[")
-	if slices.Contains(w.prefixAssigns, name) {
-		return nil
+	if toolchainVariable.MatchString(name) {
+		w.ask(name, "sets which tools or options a build command uses, which invokr does not check; leave it out, or approve")
 	}
 	if slices.Contains(integerVariables, name) {
 		w.ask(name, "bash calculates with whatever is assigned to it, so invokr can't check the value beforehand; use another variable name, or approve")

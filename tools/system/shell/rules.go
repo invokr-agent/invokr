@@ -94,8 +94,9 @@ var commandRules = map[string]commandRule{
 	// --textconv run configured helpers; help can launch a browser or viewer.
 	"git": {Readonly: []string{"status", "diff", "show", "log", "rev-parse"}, Network: []string{"fetch", "pull", "clone"}, WriteFlags: []string{"--output", "--no-index", "--ext-diff", "--textconv"}},
 	// go's WriteFlags exist because `go env -w/-u` persists config.
-	// -vettool and -toolexec run arbitrary binaries, so they demote (#318).
-	"go": {Readonly: []string{"version", "list", "vet", "env"}, WriteFlags: []string{"-w", "-u", "-vettool", "-toolexec"}},
+	// -vettool and -toolexec run arbitrary binaries, so they demote (#318), and
+	// vet -fix rewrites files. hasWriteFlag also takes go's -- spelling.
+	"go": {Readonly: []string{"version", "list", "vet", "env"}, WriteFlags: []string{"-w", "-u", "-fix", "-vettool", "-toolexec"}},
 	// Opt-in ecosystem drivers: not in the default allowlist, but classified
 	// here so adding them to allowed_commands does not hit the write-tier trap.
 	// Fetchers. Without a row they fell to the write tier, where
@@ -106,8 +107,8 @@ var commandRules = map[string]commandRule{
 	// (curl -o, wget's default save), so there is no read-only spelling.
 	"curl": {AlwaysNetwork: true}, "wget": {AlwaysNetwork: true},
 
-	"npm":   {Readonly: []string{"ls", "view", "outdated", "config"}, Network: []string{"install", "ci", "audit", "publish"}},
-	"cargo": {Readonly: []string{"check", "tree", "metadata", "clippy"}, Network: []string{"fetch", "update", "publish"}},
+	"npm":   {Readonly: []string{"ls", "view", "outdated"}, Network: []string{"install", "ci", "audit", "publish"}},
+	"cargo": {Readonly: []string{"check", "tree", "metadata", "clippy"}, Network: []string{"fetch", "update", "publish"}, WriteFlags: []string{"--config"}},
 }
 
 // ClassifiedCommands returns the executables with a tier rule, sorted. A
@@ -186,9 +187,13 @@ func argEscapesWorkspace(arg string) bool {
 }
 
 // hasWriteFlag matches a flag exactly or as `--flag=value`, so `git log
-// --output=/tmp/x` demotes but `--output-indicator-new=+` does not.
+// --output=/tmp/x` demotes but `--output-indicator-new=+` does not. A listed
+// single-dash word (go's `-toolexec`) also matches with two dashes.
 func hasWriteFlag(args, writeFlags []string) bool {
-	return slices.ContainsFunc(args, func(arg string) bool { return slices.Contains(writeFlags, flagName(arg)) })
+	return slices.ContainsFunc(args, func(arg string) bool {
+		name := flagName(arg)
+		return slices.Contains(writeFlags, name) || strings.HasPrefix(name, "--") && slices.Contains(writeFlags, name[1:])
+	})
 }
 
 func flagName(arg string) string {
