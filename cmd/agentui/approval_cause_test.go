@@ -68,3 +68,10 @@ func TestApprovalShowsTheTargetAndCommitsOfAPush(t *testing.T) {
 		t.Errorf("small window:\n%s", view)
 	}
 }
+
+func TestADiffShowsItsReasonToo(t *testing.T) {
+	req := approval.Request{Tool: "edit", Subject: ".git/hooks/pre-commit", Preview: "Reason: a hook runs later", Diff: &approval.FileDiff{Path: ".git/hooks/pre-commit", After: "make\n"}}
+	if view := shownIn(t, tea.WindowSizeMsg{Width: 100, Height: 40}, req); !strings.Contains(view, "Reason: a hook runs later") || !strings.Contains(view, "make") {
+		t.Errorf("want the reason and the change:\n%s", view)
+	}
+}

@@ -69,6 +69,19 @@ func (p Policy) IsProtected(path string) bool {
 	})
 }
 
+// GitHookNote is the reason a question about writing a git hook gives.
+const GitHookNote = "a git hook is a program: git runs it later by itself, for example at the next commit"
+
+// HookNote returns GitHookNote for a path in the repository's hooks folder.
+func (p Policy) HookNote(path string) string {
+	for _, dir := range p.ProtectedPaths() {
+		if _, inside := fsutil.RelInside(dir, path); inside && filepath.Base(dir) == "hooks" {
+			return GitHookNote
+		}
+	}
+	return ""
+}
+
 // Overlaps compares canonical trees; an unresolved path cannot prove isolation.
 func Overlaps(a, b string) bool {
 	left, leftErr := ResolveSymlinkPrefix(a)

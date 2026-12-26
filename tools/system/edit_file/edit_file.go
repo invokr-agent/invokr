@@ -96,6 +96,9 @@ func RegisterEditFileTool(c core.NativeRegistrar, dispatcher events.Dispatcher, 
 			req := editApprovalRequest(plan)
 			req.Confined, req.Writes, req.ReadOnly = true, !plan.args.DryRun, plan.args.DryRun
 			req.Paths, req.Protected = []string{plan.displayPath}, !plan.args.DryRun && wsp.IsProtected(plan.absPath)
+			if note := wsp.HookNote(plan.absPath); note != "" {
+				req.Reason, req.Preview = note, "Reason: "+note
+			}
 			// A dry run writes nothing, so it never needs a prompt.
 			if plan.args.DryRun {
 				return core.Automatic(req)

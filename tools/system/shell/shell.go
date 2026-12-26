@@ -375,7 +375,7 @@ func runLine(dispatcher events.Dispatcher, ctx context.Context, plan preparedShe
 		hint = `shell exited but a background process kept output pipes open; capture stopped and output may be incomplete. Use the tmux tool for long-running commands: {"action":"open","command":"<your command>"}`
 	}
 	if res.ExitCode != 0 {
-		hint = strutil.FirstNonEmpty(hint, SigningHint(res.Stderr))
+		hint = strutil.FirstNonEmpty(hint, SigningHint(res.Stderr), GitConfigHint(res.Stderr))
 		if spec.Build != nil {
 			hint = strutil.FirstNonEmpty(hint, outsideHint(res.Stderr, plan))
 		}
@@ -572,6 +572,9 @@ func shellApprovalRequest(cfg config.ShellConfig, plan preparedShellCommand) (*a
 	}
 	if !plan.sandboxExec && auto[plan.tier] {
 		return nil, nil
+	}
+	if strings.Contains(plan.line, ".git/hooks") {
+		plan.reasons = append([]string{workspace.GitHookNote}, plan.reasons...)
 	}
 	reason := strings.Join(plan.reasons, "; ") + ". The command " + sandboxConfinement(true, plan.networkAllowed()) + "."
 	// The model's stated intent is what the user checks the command against;

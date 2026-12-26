@@ -96,6 +96,12 @@ func RegisterApplyPatchTool(c core.NativeRegistrar, dispatcher events.Dispatcher
 			req.Confined, req.Writes, req.ReadOnly = true, !plan.args.DryRun, plan.args.DryRun
 			req.Paths = core.MapSlice(plan.changes, func(c plannedFileChange) string { return c.displayPath })
 			req.Protected = !plan.args.DryRun && slices.ContainsFunc(plan.changes, func(c plannedFileChange) bool { return workspace.IsProtected(c.absPath) })
+			for _, change := range plan.changes {
+				if note := workspace.HookNote(change.absPath); note != "" {
+					req.Reason, req.Preview = req.Reason+", "+note, "Reason: "+note
+					break
+				}
+			}
 			// A dry run writes nothing; it only prompts when a hidden or
 			// sensitive path adds a finding beyond the baseline reason.
 			if plan.args.DryRun && req.Reason == baselinePatchReason {

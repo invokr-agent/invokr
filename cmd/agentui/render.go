@@ -532,6 +532,7 @@ func renderQueueItemLine(item approval.QueueItem, selected, expanded bool, detai
 		lines = append(lines, "    "+ui.Invokr.Text.Bold(true).Render(line))
 	}
 	if diff := approvalDiffLines(req, width); diff != nil && !expanded {
+		lines = append(lines, approvalPreviewLines(req, rows, width)...)
 		lines = append(lines, cappedDiffPreview(diff, min(rows, approvalDetailHeight), width)...)
 	} else if !expanded {
 		lines = append(lines, approvalWhyLines(req, subject, rows, width)...)

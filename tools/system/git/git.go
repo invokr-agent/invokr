@@ -70,7 +70,7 @@ func gitTextSpec(ctx context.Context, specFor func(context.Context, string, []st
 		}
 	}
 	if res.ExitCode != 0 {
-		return "", fmt.Errorf("git %s exited %d: %s", firstArg(args), res.ExitCode, strings.TrimSpace(res.Stderr+"\n"+shell.SigningHint(res.Stderr)))
+		return "", fmt.Errorf("git %s exited %d: %s", firstArg(args), res.ExitCode, strings.TrimSpace(res.Stderr+"\n"+shell.SigningHint(res.Stderr)+shell.GitConfigHint(res.Stderr)))
 	}
 	return strings.TrimSpace(res.Stdout), nil
 }

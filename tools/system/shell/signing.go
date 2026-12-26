@@ -102,3 +102,11 @@ func SigningHint(stderr string) string {
 	}
 	return "invokr could not load its git signing key: it is missing, unreadable or needs a passphrase. The user can set it again with `invokr setup git-identity`."
 }
+
+// GitConfigHint explains git's error about a config file the sandbox locks.
+func GitConfigHint(stderr string) string {
+	if !strings.Contains(stderr, "config") || !strings.Contains(stderr, "Device or resource busy") {
+		return ""
+	}
+	return "invokr locks the git config here, because its settings can make git run programs. The user can make this change, or allow it in Manual mode (shift+tab)."
+}
