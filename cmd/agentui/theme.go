@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/huh/v2"
 	"github.com/charmbracelet/colorprofile"
 	"github.com/invokr-agent/invokr/config"
 	"github.com/invokr-agent/invokr/surface/ui"
@@ -14,16 +15,19 @@ import (
 
 type themeState struct {
 	config config.UIConfig
-	// picked is the theme kept in the settings.
-	picked string
+	// picked is the theme kept in the settings, shown the one on screen: they
+	// differ during a preview.
+	picked, shown string
 	// dark is what the terminal reported, nil before it answers.
 	dark *bool
 	// few marks a terminal with 16 colors: they come out unreadable on a
 	// painted background, which is always exact.
 	few bool
+	// said is the last problem the chat named: a preview meets it at every step.
+	said string
 }
 
-var theme themeState
+var theme = themeState{shown: ui.DefaultTheme}
 
 // SetTheme reads the choice before the first screen, the session picker included.
 func SetTheme(prefsDir string, cfg config.UIConfig) {
@@ -49,6 +53,7 @@ func loadTheme(name string) (err error) {
 		// It would ignore a painted background too, and leave dark text on black.
 		return errors.New("this terminal does not report its background color")
 	}
+	theme.shown = name
 	var colors map[string]string
 	if name == cmp.Or(theme.config.Theme, ui.DefaultTheme) {
 		colors = theme.config.Colors
@@ -62,8 +67,43 @@ func loadTheme(name string) (err error) {
 }
 
 func (m *model) showTheme(name string) {
-	if err := loadTheme(name); err != nil {
-		m.commandMessage(err.Error() + "; using the default look")
+	if err := loadTheme(name); err != nil && err.Error() != theme.said {
+		theme.said = err.Error()
+		m.commandMessage(theme.said + "; using the default look")
 	}
 	m.applyTheme()
+	for _, form := range m.settings.forms {
+		if form != nil {
+			form.Update(nil) // huh draws on Update, so an open form redraws here
+		}
+	}
+}
+
+// endPreview saves the theme on screen, if enter was pressed on the theme list,
+// or goes back to the saved one.
+func (m *model) endPreview(keep bool) {
+	switch {
+	case theme.shown == savedTheme(), keep && m.settings.forms[0].GetFocusedField().GetKey() != themeField:
+	case keep:
+		theme.picked = theme.shown
+		m.savePrefs()
+	default:
+		m.showTheme(savedTheme())
+	}
+}
+
+// settingsStyles colors the settings form. The default look keeps huh's own.
+func settingsStyles(isDark bool) *huh.Styles {
+	t := ui.Invokr
+	if t.Background == nil {
+		return huh.ThemeCharm(isDark)
+	}
+	s := huh.ThemeBase(t.Dark)
+	for _, f := range []*huh.FieldStyles{&s.Focused, &s.Blurred} {
+		f.Title, f.NoteTitle, f.SelectedOption = t.Accent, t.Accent, t.Accent
+		f.Description, f.TextInput.Placeholder = t.Muted, t.Muted
+		f.FocusedButton = f.FocusedButton.Foreground(t.Background).Background(t.Palette.Brand)
+		f.BlurredButton = f.BlurredButton.Foreground(t.Foreground).Background(t.ChipBg)
+	}
+	return s
 }

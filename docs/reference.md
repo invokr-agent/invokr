@@ -135,6 +135,10 @@ At startup Invokr checks the configured model against the provider's
 
 ## Themes
 
+The settings View tab (`ctrl+o`) lists the themes. Moving through the list
+recolors the screen, `enter` keeps the theme and `esc` goes back to the old one.
+The choice is remembered and shadows `ui.theme`.
+
 | Theme | Look |
 | --- | --- |
 | `invokr` | the default: the terminal's own background, light or dark |

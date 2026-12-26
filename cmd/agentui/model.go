@@ -369,7 +369,11 @@ func (m *model) refuseLongPaste(paste tea.PasteMsg) bool {
 
 func (m *model) updateBackgroundColor(msg tea.BackgroundColorMsg) (tea.Model, tea.Cmd) {
 	setTerminalGround(msg)
-	m.showTheme(savedTheme())
+	name := savedTheme()
+	if m.settings.open {
+		name = *m.settings.fields[0][0].value // the theme list, maybe in a preview
+	}
+	m.showTheme(name)
 	return m, nil
 }
 
