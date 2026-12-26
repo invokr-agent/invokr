@@ -26,6 +26,7 @@ require (
 	github.com/stretchr/testify v1.12.1
 	github.com/stytchauth/sqx v0.9.0
 	github.com/tidwall/gjson v1.21.3
+	github.com/yuin/goldmark v1.8.5
 	github.com/zerfoo/zerfoo v1.60.0
 	go.lsp.dev/jsonrpc2 v1.0.1
 	go.lsp.dev/protocol v1.0.1
@@ -82,7 +83,6 @@ require (
 	github.com/tidwall/match v1.2.0 // indirect
 	github.com/tidwall/pretty v1.3.1 // indirect
 	github.com/xo/terminfo v1.0.0 // indirect
-	github.com/yuin/goldmark v1.8.5 // indirect
 	github.com/yuin/goldmark-emoji v1.0.5 // indirect
 	github.com/zerfoo/float16 v0.2.0 // indirect
 	github.com/zerfoo/float8 v0.2.0 // indirect

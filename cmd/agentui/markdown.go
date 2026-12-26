@@ -10,6 +10,9 @@ import (
 	"github.com/antonikliment/tuikit/markdown"
 
 	"charm.land/glamour/v2/ansi"
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/text"
 )
 
 // The model emits real CommonMark — tables, fenced code, headings, block
@@ -49,9 +52,33 @@ func setSyntaxTheme(name string) {
 // and a finished answer's source never changes again.
 func resetMarkdown() {
 	resetDiffViews()
-	renderMarkdown = markdown.New(ui.Invokr.Palette, markdown.WithSyntaxTheme(chromaTheme()), markdown.WithStyleFunc(designStyle()))
+	render := markdown.New(ui.Invokr.Palette, markdown.WithSyntaxTheme(chromaTheme()), markdown.WithStyleFunc(designStyle()))
+	renderMarkdown = func(text string, width int) string { return render(breakItemParagraphs(text), width) }
 	codeHighlighter = tuikit.ChromaHighlighter(chromaTheme())
 	streamer = tuikit.NewStreamingMarkdown(renderMarkdown)
+}
+
+// breakItemParagraphs ends each paragraph of a list item that another one follows
+// with a hard line break: glamour prints the paragraphs of an item without
+// anything between them ("Title.The text").
+func breakItemParagraphs(source string) string {
+	var out strings.Builder
+	written := 0
+	document := goldmark.DefaultParser().Parse(text.NewReader([]byte(source)))
+	_ = ast.Walk(document, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+		next := node.NextSibling()
+		if !entering || node.Kind() != ast.KindParagraph || next == nil || next.Kind() != ast.KindParagraph || node.Parent().Kind() != ast.KindListItem {
+			return ast.WalkContinue, nil
+		}
+		end, start := node.Lines().At(node.Lines().Len()-1).Stop, next.Lines().At(0).Start
+		end = len(strings.TrimRight(source[:end], " \t\r\n"))
+		if strings.TrimSpace(source[end:start]) == "" {
+			out.WriteString(source[written:end] + "\\\n" + source[strings.LastIndex(source[:start], "\n")+1:start])
+			written = start
+		}
+		return ast.WalkContinue, nil
+	})
+	return out.String() + source[written:]
 }
 
 // designStyle carries the design past what a tuikit.Theme describes: a base
