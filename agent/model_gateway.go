@@ -582,6 +582,7 @@ func (g *OpenAIModelGateway) completeAttempt(ctx context.Context, messages []inf
 		events.Notice(ctx, g.events, sessionID, g.parentSessionID, events.StreamRetryNotice)
 		return output, errTruncatedStream
 	}
+	output = splitThinking(output)
 	g.logger.Info("completion received", zap.Duration("duration", time.Since(started)), zap.Int("content_len", len(output.content)), zap.Int("tool_calls", len(output.toolCalls)), zap.Int64("tokens_predicted", resp.Usage.CompletionTokens), zap.Int64("tokens_evaluated", resp.Usage.PromptTokens), zap.String("finish_reason", string(output.finishReason)), zap.String("reasoning_tail", tail(resp.Reasoning.Summary, 200)))
 	return output, nil
 }
@@ -665,14 +666,18 @@ func (g *OpenAIModelGateway) requestCompletion(ctx context.Context, sessionID st
 		shown.WriteString(text)
 		events.Delta(ctx, g.events, sessionID, g.parentSessionID, text)
 	}}
+	splitter := &thinkSplitter{answer: emitter.emit, think: func(text string) {
+		events.ModelActivity(ctx, g.events, sessionID, g.parentSessionID, text)
+	}}
 	resp, err := provider.CompletionWithDeltas(ctx, req, func(event inference.Event) {
 		if event.Kind == inference.EventContent {
-			emitter.emit(event.Text)
+			splitter.emit(event.Text)
 		} else {
 			events.ModelActivity(ctx, g.events, sessionID, g.parentSessionID, event.Text)
 		}
 	})
 	if err == nil { // else the held-back text may be the start of a tool call
+		splitter.close()
 		emitter.close()
 		shown.Reset()
 	}
