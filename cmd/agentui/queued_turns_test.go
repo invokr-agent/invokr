@@ -220,7 +220,7 @@ func TestModel_InterruptSavesSteeredMessages(t *testing.T) {
 	session := &steerSession{fakeSession: &fakeSession{}}
 	m := newModel(context.Background(), session, nil, nil, nil, false, &fakePromptHistory{}, nil)
 	var saved []string
-	m.recordInterrupted = func(_ string, prompts ...string) { saved = prompts }
+	m.recordInterrupted = func(_, _ string, prompts ...string) { saved = prompts }
 	m.lastPrompt = "task"
 	m.trackSteered(events.Event{Type: events.EventSteered, Notice: &events.NoticePayload{Text: "also this"}})
 	m.saveInterrupted()

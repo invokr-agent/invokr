@@ -45,9 +45,9 @@ type Params struct {
 	// shadows it.
 	NotifyMode string
 	Transcript []turn.TranscriptMessage
-	// RecordInterrupted saves a prompt the user stopped before it answered,
-	// so a resumed session can show it. Nil skips it (plain and test paths).
-	RecordInterrupted func(sessionID string, prompts ...string)
+	// RecordInterrupted saves a prompt the user stopped and the part of the
+	// answer shown so far, so a resumed session has both. Nil skips it (plain and test paths).
+	RecordInterrupted func(sessionID, answer string, prompts ...string)
 	In                io.Reader
 	Out, ErrOut       io.Writer
 }

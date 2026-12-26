@@ -2,12 +2,16 @@ package agent
 
 import (
 	"context"
+	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	inference "github.com/rivt-ai/go-inference-router"
+	"go.uber.org/zap"
 
 	"github.com/invokr-agent/invokr/config"
+	"github.com/invokr-agent/invokr/platform/events"
 	"github.com/invokr-agent/invokr/platform/turn"
 	"github.com/invokr-agent/invokr/tools/core"
 )
@@ -67,5 +71,46 @@ func TestInterruptedAfterToolRoundStaysValid(t *testing.T) {
 	}
 	if orphans := orphanedToolCallIDs(runner.messages); len(orphans) != 0 {
 		t.Fatalf("orphaned tool calls: %v", orphans)
+	}
+}
+
+// TestStoppedAnswerIsSentBack: the text shown before a stop goes back to the
+// model, so "go on" has something to go on from; a tool call that had only
+// begun to arrive does not.
+func TestStoppedAnswerIsSentBack(t *testing.T) {
+	t.Setenv("INVOKR_HOME", t.TempDir())
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	server := newFakeServer(t, llamaProps, func(w http.ResponseWriter, r *http.Request, n int) {
+		if n > 1 {
+			delta(w, `{"content":"done"}`)
+			finish(w, "stop")
+			return
+		}
+		delta(w, `{"content":"Once upon a time"}`)
+		delta(w, `{"tool_calls":[{"index":0,"id":"half","function":{"name":"read","arguments":"{\"pa"}}]}`)
+		delta(w, `{"content":" a fox <|tool_"}`)
+		<-r.Context().Done()
+	})
+	bus := events.NewOrderedDispatcher(zap.NewNop(), events.HandlerFunc(func(_ context.Context, ev events.Event) error {
+		if ev.Type == events.EventAssistantDelta && strings.Contains(ev.Delta.Text, "a fox") {
+			cancel()
+		}
+		return nil
+	}))
+	session := newFakeServerSession(t, server, bus, config.AgentConfig{NativeToolCalling: true})
+	if _, err := session.Send(ctx, "tell a story"); err == nil {
+		t.Fatal("want the stopped turn to fail")
+	}
+	if _, err := session.Send(t.Context(), "go on"); err != nil {
+		t.Fatal(err)
+	}
+	messages := server.request(2)["messages"].([]any)
+	stopped := messages[len(messages)-2].(map[string]any)
+	if want := turn.StoppedAnswer("Once upon a time a fox"); stopped["role"] != "assistant" || stopped["content"] != want {
+		t.Fatalf("sent back %v, want %q", stopped, want)
+	}
+	if stopped["tool_calls"] != nil {
+		t.Fatalf("half a tool call was sent: %v", stopped["tool_calls"])
 	}
 }

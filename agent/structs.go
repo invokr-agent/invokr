@@ -95,6 +95,12 @@ type servedModelGateway interface {
 	ServedModel() string
 }
 
+// stoppableGateway hands over, once, the text a completion had streamed to the
+// user when it failed or was stopped.
+type stoppableGateway interface {
+	TakeShownText() string
+}
+
 // retryCountingGateway reports per-run recovery retries by reason.
 type retryCountingGateway interface {
 	RetryCounts() map[string]int
@@ -153,6 +159,7 @@ type OpenAIModelGateway struct {
 	model    string
 	// servedModel is the model name the provider echoed on its last response.
 	servedModel     string
+	shownText       string
 	settings        config.AgentConfig
 	tools           toolscore.ToolCaller
 	prompts         *agentprompt.Builder

@@ -1,6 +1,7 @@
 package agentui
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -60,5 +61,25 @@ func TestResumedInterruptedTurnShowsAsInterrupted(t *testing.T) {
 	shown := ansi.Strip(m.chatContent())
 	if !strings.Contains(shown, "add a done command") || !strings.Contains(shown, "interrupted before an answer") {
 		t.Fatalf("interrupted turn not shown: %s", shown)
+	}
+}
+
+// TestStoppedAnswerIsSavedAndShownOnResume: the shown part of a stopped answer
+// is handed to the session store and comes back on screen.
+func TestStoppedAnswerIsSavedAndShownOnResume(t *testing.T) {
+	session := &steerSession{fakeSession: &fakeSession{}}
+	m := newModel(context.Background(), session, nil, nil, nil, false, &fakePromptHistory{}, nil)
+	var saved string
+	m.recordInterrupted = func(_, answer string, _ ...string) { saved = answer }
+	m.sending = true
+	m.chatLog.ApplyEvent(events.Event{Type: events.EventAssistantDelta, Delta: &events.AssistantDeltaPayload{Text: "Once upon a time"}})
+	m.Update(responseMsg{err: context.Canceled})
+	if saved != "Once upon a time" {
+		t.Fatalf("saved %q, want the shown text", saved)
+	}
+	resumed := newTestModelWithHiddenLogs()
+	resumed.chatLog.appendTranscript(turn.TranscriptMessage{Role: "assistant", Interrupted: true, Text: turn.StoppedAnswer(saved)})
+	if shown := ansi.Strip(resumed.chatContent()); !strings.Contains(shown, "Once upon a time") || !strings.Contains(shown, "the user stopped this answer here") {
+		t.Fatalf("resumed screen: %s", shown)
 	}
 }

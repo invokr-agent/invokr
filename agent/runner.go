@@ -899,8 +899,12 @@ func emptyAnswerReason(turn, maxTurns int, finish inference.FinishReason) string
 // burned by a failed request vanish from the runner's snapshot.
 func (r *Runner) failedResponse(ctx context.Context, req RunRequest, state runState) turnpkg.AgentResponse {
 	state.messages = stripTrailingInternalNudge(state.messages, r.steering.taken)
+	shown := ""
+	if gw, ok := r.modelGateway.(stoppableGateway); ok {
+		shown = stripToolCallMarkup(gw.TakeShownText())
+	}
 	if errors.Is(ctx.Err(), context.Canceled) {
-		state.messages = keepInterrupted(state.messages, req, state.recorded)
+		state.messages = keepInterrupted(state.messages, req, state.recorded, shown)
 	}
 	state.usage = r.spend.priced(state.usage.WithContextWindowTokens(r.providerContext.ContextWindowTokens()).RecordUsage())
 
@@ -908,9 +912,10 @@ func (r *Runner) failedResponse(ctx context.Context, req RunRequest, state runSt
 	return r.tagModels(turnpkg.AgentResponse{Usage: state.usage, ToolFailures: state.failures, ToolCallCount: state.callCount})
 }
 
-// keepInterrupted leaves the request the user stopped in the history, marked as
-// unanswered, so a follow-up still has the question it refers to.
-func keepInterrupted(messages []inference.Message, req RunRequest, recorded bool) []inference.Message {
+// keepInterrupted leaves the request the user stopped in the history with the
+// part of the answer that was shown, or marked as unanswered, so a follow-up
+// still has what it refers to.
+func keepInterrupted(messages []inference.Message, req RunRequest, recorded bool, shown string) []inference.Message {
 	// The next request replaces the first message with a fresh system prompt.
 	if len(messages) == 0 || messages[0].Role != inference.RoleSystem {
 		messages = slices.Insert(messages, 0, inference.SystemMessage("interrupted request"))
@@ -918,8 +923,12 @@ func keepInterrupted(messages []inference.Message, req RunRequest, recorded bool
 	if !recorded {
 		messages = append(messages, inference.UserMessage(req.Message, req.Images...))
 	}
-	if messages[len(messages)-1].Role != inference.RoleAssistant {
-		messages = append(messages, inference.AssistantMessage(interruptedReply))
+	stopped := turnpkg.StoppedAnswer(shown)
+	if last := messages[len(messages)-1]; last.Role != inference.RoleAssistant {
+		messages = append(messages, inference.AssistantMessage(cmp.Or(stopped, interruptedReply)))
+	} else if stopped != "" { // a nudged answer: chat templates want the roles to alternate
+		last.Content = strings.TrimSpace(last.Content + "\n\n" + stopped)
+		messages = append(slices.Clone(messages[:len(messages)-1]), last)
 	}
 	return messages
 }

@@ -76,7 +76,7 @@ type model struct {
 	// lastPrompt is what /retry replays; draft is the half-typed line the
 	// history walk displaced, and browsing says the walk is in progress.
 	lastPrompt, draft                           string
-	recordInterrupted                           func(sessionID string, prompts ...string)
+	recordInterrupted                           func(sessionID, answer string, prompts ...string)
 	steeredTurn                                 []string // taken by the turn in flight
 	browsing, sending, userScrolled, compacting bool
 	// queued holds messages Enter submitted while a turn was in flight: they
@@ -871,8 +871,8 @@ func (m *model) updateResponse(msg responseMsg) (tea.Model, tea.Cmd) {
 	switch {
 	case interrupted:
 		m.stopping = false
-		m.chatLog.Append(message{role: "tool", text: "⏹ stopped"})
 		m.saveInterrupted()
+		m.chatLog.Append(message{role: "tool", text: "⏹ stopped"})
 		m.recordedWarning = recordedHint("Interrupted", len(msg.evidence))
 	case msg.err != nil:
 		m.err = msg.err
@@ -1179,7 +1179,7 @@ func (m *model) keyHints() string {
 
 func (m *model) saveInterrupted() {
 	if id, ok := m.session.(turn.IdentifiedSession); ok && m.recordInterrupted != nil {
-		m.recordInterrupted(id.SessionID(), append([]string{m.lastPrompt}, m.steeredTurn...)...)
+		m.recordInterrupted(id.SessionID(), m.chatLog.streamedReply(), append([]string{m.lastPrompt}, m.steeredTurn...)...)
 	}
 }
 

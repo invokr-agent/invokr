@@ -114,7 +114,7 @@ func (c *chatLog) appendTranscript(item turn.TranscriptMessage) {
 		for _, call := range item.ExecutionEvidence {
 			c.Append(savedToolBlock(call))
 		}
-		if item.Interrupted {
+		if item.Interrupted && strings.TrimSpace(item.Text) == "" {
 			c.Append(message{role: "tool", text: "⏹ interrupted before an answer"})
 			return
 		}
@@ -563,6 +563,14 @@ func (c *chatLog) keepCutReply(closing string) {
 		last.text, last.streaming = cut, false
 		last.version++
 	}
+}
+
+// streamedReply is the text of a reply that is still streaming.
+func (c *chatLog) streamedReply() string {
+	if last := c.Last(); last != nil && last.role == "assistant" && last.streaming {
+		return last.text
+	}
+	return ""
 }
 
 func (c *chatLog) dropPartialReply() {

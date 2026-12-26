@@ -662,7 +662,11 @@ func (g *OpenAIModelGateway) requestCompletion(ctx context.Context, sessionID st
 		resp, err := g.provider.Completion(ctx, req)
 		return resp, false, err
 	}
-	emitter := &safeDeltaEmitter{dispatch: func(text string) { events.Delta(ctx, g.events, sessionID, g.parentSessionID, text) }}
+	var shown strings.Builder
+	emitter := &safeDeltaEmitter{dispatch: func(text string) {
+		shown.WriteString(text)
+		events.Delta(ctx, g.events, sessionID, g.parentSessionID, text)
+	}}
 	resp, err := provider.CompletionWithDeltas(ctx, req, func(event inference.Event) {
 		if event.Kind == inference.EventContent {
 			emitter.emit(event.Text)
@@ -670,8 +674,22 @@ func (g *OpenAIModelGateway) requestCompletion(ctx context.Context, sessionID st
 			events.ModelActivity(ctx, g.events, sessionID, g.parentSessionID, event.Text)
 		}
 	})
-	emitter.close()
+	if err == nil { // else the held-back text may be the start of a tool call
+		emitter.close()
+		shown.Reset()
+	}
+	g.mu.Lock()
+	g.shownText = shown.String()
+	g.mu.Unlock()
 	return resp, emitter.streamed, err
+}
+
+func (g *OpenAIModelGateway) TakeShownText() string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	shown := g.shownText
+	g.shownText = ""
+	return shown
 }
 
 type safeDeltaEmitter struct {

@@ -36,7 +36,8 @@ type TranscriptMessage struct {
 	// ToolCalls is the persisted outcome ledger for the turn (ADR 0001).
 	ToolCalls     []ToolOutcome
 	ToolCallCount int
-	// Interrupted marks a turn stopped before it answered.
+	// Interrupted marks a turn stopped before its answer was complete; Text
+	// is what StoppedAnswer made of the part that was shown, if any.
 	Interrupted bool
 }
 
@@ -217,4 +218,13 @@ func (u TokenUsage) RecordUsage() TokenUsage {
 	u.SessionTotalTokens = u.state.sessionTotalTokens
 	u.SessionReasoningTokens = u.state.sessionReasoningTokens
 	return u
+}
+
+// StoppedAnswer is the shown part of an answer the user stopped, marked so the
+// model can go on from there; "" when nothing was shown.
+func StoppedAnswer(shown string) string {
+	if shown = strings.TrimSpace(shown); shown == "" {
+		return ""
+	}
+	return shown + "\n\n[the user stopped this answer here; it is incomplete]"
 }
