@@ -93,6 +93,30 @@ func TestRetiredSpellingsFailAtRuntime(t *testing.T) {
 	}
 }
 
+// The `completion` command must be named in the same group as the other
+// set-up commands, not just somewhere in help.
+func TestHelpNamesCompletion(t *testing.T) {
+	root := testRoot(t)
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&out)
+	root.SetArgs([]string{"--help"})
+	if err := root.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	_, rest, found := strings.Cut(out.String(), "Configure and diagnose:\n")
+	if !found {
+		t.Fatalf("root help has no set-up group:\n%s", out.String())
+	}
+	block, _, _ := strings.Cut(rest, "\n\n")
+	for _, line := range strings.Split(block, "\n") {
+		if strings.HasPrefix(line, "  completion ") {
+			return
+		}
+	}
+	t.Fatalf("set-up group has no completion line:\n%s", block)
+}
+
 // A bare group command must do the obvious thing rather than print its own
 // help; `invokr config` is the cheapest one to prove because it never
 // bootstraps the runtime.

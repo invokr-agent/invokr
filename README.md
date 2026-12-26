@@ -34,6 +34,10 @@ go install github.com/invokr-agent/invokr@latest
 
 Building from source is covered in [CONTRIBUTING.md](CONTRIBUTING.md).
 
+To enable tab completion, write the script into your shell's completion
+directory, e.g. for fish: `invokr completion fish > ~/.config/fish/completions/invokr.fish`.
+The same command covers bash, zsh and powershell.
+
 ### Getting started
 
 | Command | What it does |

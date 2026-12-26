@@ -31,6 +31,7 @@ invokr provider              # list/install verified model-provider binaries; se
 invokr config                # print effective config (secrets redacted); profiles/use switch profiles
 invokr version               # same as --version
 invokr setup                 # first-run configuration
+invokr completion            # print a shell completion script: bash, zsh, fish or powershell
 ```
 
 ## Exec JSONL ledger

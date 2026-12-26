@@ -152,9 +152,6 @@ func registerRootFlags(rootCmd *cobra.Command, appConfig *config.AppConfig, logV
 	rootCmd.SetVersionTemplate("invokr {{.Version}}\n")
 	rootCmd.AddGroup(rootCommandGroups()...)
 	rootCmd.SetHelpCommandGroupID(groupConfigure)
-	// Shell completion is a one-time install step, not a daily command: keep it
-	// runnable, out of help.
-	rootCmd.CompletionOptions.HiddenDefaultCmd = true
 	return session
 }
 
@@ -184,6 +181,13 @@ func registerCommands(rootCmd *cobra.Command, appConfig *config.AppConfig, activ
 				return err
 			},
 		})
+	// cobra adds the completion command late and ungrouped; build it now that
+	// the tree exists (it is a no-op while root has no subcommands) and move it
+	// into the set-up group. HiddenDefaultCmd stays false so help names it.
+	rootCmd.InitDefaultCompletionCmd()
+	if completionCmd, _, err := rootCmd.Find([]string{"completion"}); err == nil {
+		completionCmd.GroupID = groupConfigure
+	}
 }
 
 func runtimeServicesProvider(activeRuntime *commandRuntime) ServicesProvider {
