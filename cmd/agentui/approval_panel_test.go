@@ -300,3 +300,27 @@ func TestShellApprovalShowsItsReason(t *testing.T) {
 		t.Fatalf("a long reason must be cut with a mark, got:\n%s", strings.Join(lines, "\n"))
 	}
 }
+
+func TestOpenDetailsMakeRoomForALongCommand(t *testing.T) {
+	command := strings.Repeat("echo a-line-of-a-long-command\n", 20) + "echo end"
+	req := approval.Request{Tool: "shell", Subject: command, Details: "Command: " + command}
+	if closed := ansi.Strip(panelFor(false, 100, req)); !strings.Contains(closed, "(v for full)") || !strings.Contains(closed, "v details") {
+		t.Errorf("closed:\n%s", closed)
+	}
+	open := ansi.Strip(panelFor(true, 100, req))
+	if strings.Contains(open, "(v for full)") || !strings.Contains(open, "v hide details") {
+		t.Errorf("open:\n%s", open)
+	}
+	if preview, _, _ := strings.Cut(open, "Details:"); strings.Count(preview, "echo") != 2 {
+		t.Errorf("want two rows of the command above the details:\n%s", open)
+	}
+	small := renderApprovalQueuePanel([]approval.QueueItem{{Pending: approval.Pending{Request: req}}}, 0, true, 0, 2, defaultKeyMap(false), help.New(), 100)
+	if preview, _, _ := strings.Cut(ansi.Strip(small), "Details:"); strings.Count(preview, "echo") != 2 {
+		t.Errorf("want two rows of the command in a small window:\n%s", small)
+	}
+	// Not in the details, so the panel is the only place that shows it.
+	req.Details = "Server: x"
+	if open := ansi.Strip(panelFor(true, 100, req)); strings.Count(open, "echo") < 5 {
+		t.Errorf("open, command not in the details:\n%s", open)
+	}
+}

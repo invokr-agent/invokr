@@ -2107,7 +2107,7 @@ func TestAlwaysAllowRefusesAPipedSubject(t *testing.T) {
 }
 
 func TestElideSubjectBreaksAtPipelineBoundariesAndElides(t *testing.T) {
-	got := elideSubject("find . -type d | grep -v .git | sort | head", 60, 3)
+	got := elideSubject("find . -type d | grep -v .git | sort | head", 60, 3, "… (v for full)")
 	want := []string{"find . -type d |", "  grep -v .git |", "… (v for full)"}
 	if len(got) != len(want) {
 		t.Fatalf("elideSubject lines = %q, want %q", got, want)
@@ -2117,7 +2117,7 @@ func TestElideSubjectBreaksAtPipelineBoundariesAndElides(t *testing.T) {
 			t.Fatalf("elideSubject lines = %q, want %q", got, want)
 		}
 	}
-	if lines := elideSubject("git status", 60, 3); len(lines) != 1 || lines[0] != "git status" {
+	if lines := elideSubject("git status", 60, 3, "…"); len(lines) != 1 || lines[0] != "git status" {
 		t.Fatalf("elideSubject(short) = %q, want the command unchanged", lines)
 	}
 }
