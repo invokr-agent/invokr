@@ -49,9 +49,13 @@ func TestRunJob_OK(t *testing.T) {
 	job := addTestJob(t, store)
 	app := newTestApp(t, srv.URL())
 
-	err := jobrun.RunJob(context.Background(), app, store, job, noopLogger(t), false)
+	var answer strings.Builder
+	err := jobrun.RunJob(context.Background(), app, store, job, jobs.RunOptions{Logger: zap.NewNop(), Answer: &answer})
 	if err != nil {
 		t.Fatalf("RunJob returned error: %v", err)
+	}
+	if answer.String() != "hello\n" {
+		t.Fatalf("answer = %q", answer.String())
 	}
 
 	got, err := store.GetByName(context.Background(), "test-job")
@@ -74,7 +78,7 @@ func TestRunJob_ErrorStep(t *testing.T) {
 	job := addTestJob(t, store)
 	app := newTestApp(t, srv.URL())
 
-	err := jobrun.RunJob(context.Background(), app, store, job, noopLogger(t), false)
+	err := jobrun.RunJob(context.Background(), app, store, job, jobs.RunOptions{Logger: zap.NewNop()})
 	if err == nil {
 		t.Fatal("expected RunJob to return error on 500 step")
 	}
@@ -97,7 +101,7 @@ func TestRunJob_CancelledContextRecordsError(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	err := jobrun.RunJob(ctx, newTestApp(t, "http://127.0.0.1"), store, job, noopLogger(t), false)
+	err := jobrun.RunJob(ctx, newTestApp(t, "http://127.0.0.1"), store, job, jobs.RunOptions{Logger: zap.NewNop()})
 	if err == nil {
 		t.Fatal("expected RunJob to return context cancellation error")
 	}
@@ -117,7 +121,7 @@ func TestRunJob_BootstrapFailureRecordsError(t *testing.T) {
 	app := newTestApp(t, "http://127.0.0.1")
 	app.Log.Format = "invalid"
 
-	err := jobrun.RunJob(context.Background(), app, store, job, noopLogger(t), false)
+	err := jobrun.RunJob(context.Background(), app, store, job, jobs.RunOptions{Logger: zap.NewNop()})
 	if err == nil {
 		t.Fatal("expected RunJob to return bootstrap error")
 	}
@@ -144,7 +148,7 @@ func TestRunJob_FailOnToolError(t *testing.T) {
 	job := addTestJob(t, store)
 	app := newTestApp(t, srv.URL())
 
-	err := jobrun.RunJob(context.Background(), app, store, job, noopLogger(t), true)
+	err := jobrun.RunJob(context.Background(), app, store, job, jobs.RunOptions{Logger: zap.NewNop(), FailOnToolError: true})
 	if err == nil {
 		t.Fatal("expected RunJob to return error when failOnToolError=true and tool failures present")
 	}
@@ -159,9 +163,4 @@ func TestRunJob_FailOnToolError(t *testing.T) {
 	if !strings.Contains(*got.LastStatus, "tool failure") {
 		t.Fatalf("expected LastStatus to contain 'tool failure', got %q", *got.LastStatus)
 	}
-}
-
-func noopLogger(t *testing.T) *zap.Logger {
-	t.Helper()
-	return zap.NewNop()
 }

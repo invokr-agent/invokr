@@ -26,20 +26,22 @@ ranges per field) — it doesn't parse semantics.
 
 `invokr jobs run <id-or-name>` (what cron invokes) → `jobrun.RunJob`:
 bootstraps a **fresh runtime**, wires a goroutine that answers every approval
-per the job's policy (`allow`/`deny`), sends the prompt, records
+per the job's policy (`allow`/`deny`), sends the prompt, prints the answer to
+stdout (cron mails it, where mail is set up), records
 `last_run_at`/`last_status` (status strings truncated to 255 runes), 30-minute
 timeout. `jobrun` is a separate package purely to break the import cycle
 (`runtime` → `tools/system` → `schedule` → `jobs`).
 
 Inside a live TUI, `/jobs run <name>` runs the same job on a fresh chat
 session via `CommandService.runJob` (guarded against double-starts, completion
-reported as a notice).
+and answer reported as a notice). A run that stopped before it was done is
+recorded as `error: run not finished: …`, not as `ok`.
 
 ## Three front ends, one store
 
 | Front end | Can set policy? |
 |---|---|
-| `invokr jobs add --schedule … --prompt … [--allow <tier>] [--allow-all]` | yes — `--allow` stores a comma list of tiers matched like `exec --allow`; `--allow-all` ⇒ `allow` (with a loud warning) |
+| `invokr jobs add --schedule … --prompt … [--allow <tier>] [--allow-all]` | yes — `--allow` stores a comma list of tiers matched like `exec --allow`; `--allow-all` ⇒ `allow` (with a loud warning). An unknown tier is refused here, and again when a stored job runs |
 | `schedule` tool (agent) | no — always `deny`; every action itself approval-gated; add/modify/remove roll back the DB on crontab failure |
 | `/jobs` in the TUI | run/list only |
 

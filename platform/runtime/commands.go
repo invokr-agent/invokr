@@ -212,8 +212,10 @@ func (c *CommandService) runJob(job jobs.Job) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 	status := "ok"
+	var answer strings.Builder
 	defer func() {
-		events.Notice(context.Background(), c.events, c.sessionID, "", "job "+job.Name+" completed: "+status)
+		text := "job " + job.Name + " completed: " + status + "\n" + answer.String()
+		events.Notice(context.Background(), c.events, c.sessionID, "", strings.TrimSpace(text))
 	}()
 	db, store, err := jobs.OpenStore(c.app)
 	if err != nil {
@@ -234,7 +236,7 @@ func (c *CommandService) runJob(job jobs.Job) {
 	// FailOnToolError stays off here on purpose: the slash command reports
 	// completion, not exit status, so a run with tool failures is still "ok"
 	// — unlike `invokr jobs run --fail-on-tool-error`, which cron reads.
-	if err := jobs.Run(ctx, session, broker, store, job, jobs.RunOptions{Logger: c.logger}); err != nil {
+	if err := jobs.Run(ctx, session, broker, store, job, jobs.RunOptions{Logger: c.logger, Answer: &answer, ToolTiers: toolbox.DeclaredTiers(c.app.Toolbox)}); err != nil {
 		status = "error: " + err.Error()
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/invokr-agent/invokr/capability/jobs"
 	"github.com/invokr-agent/invokr/capability/jobs/jobrun"
 	"github.com/invokr-agent/invokr/config"
+	"github.com/invokr-agent/invokr/tools/system/toolbox"
 
 	"github.com/spf13/cobra"
 	"go.uber.org/zap"
@@ -75,6 +76,9 @@ func runJobsAdd(cmd *cobra.Command, app *config.AppConfig, name, schedule, promp
 	}
 	policy, err := approval.EncodePolicy(approveAll, allowTiers)
 	if err != nil {
+		return err
+	}
+	if err := approval.CheckTiers(allowTiers, toolbox.DeclaredTiers(app.Toolbox)); err != nil {
 		return err
 	}
 	if approveAll {
@@ -218,7 +222,7 @@ func newJobsRunCmd(app *config.AppConfig) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "run <id-or-name>",
 		Short: "Execute one job now, the way cron would",
-		Long:  "This is what the installed crontab entry calls. Running it by hand is\nthe way to test a job without waiting for its schedule; it uses the\njob's own approval policy and times out after 30 minutes.",
+		Long:  "This is what the installed crontab entry calls. Running it by hand is\nthe way to test a job without waiting for its schedule; it uses the\njob's own approval policy, prints the answer and times out after 30\nminutes. The exit codes are those of `invokr exec`.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return withJobsStore(cmd, app, func(ctx context.Context, store *jobs.Store) error {
@@ -230,7 +234,7 @@ func newJobsRunCmd(app *config.AppConfig) *cobra.Command {
 				// the logger here only reports RecordRun bookkeeping failures.
 				runCtx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 				defer cancel()
-				return jobrun.RunJob(runCtx, *app, store, job, zap.NewNop(), failOnToolError)
+				return jobrun.RunJob(runCtx, *app, store, job, jobs.RunOptions{FailOnToolError: failOnToolError, Logger: zap.NewNop(), Answer: cmd.OutOrStdout()})
 			})
 		},
 	}

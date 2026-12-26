@@ -131,3 +131,21 @@ func TestRunJobSessionFailureRecordsStatus(t *testing.T) {
 		t.Fatal("runJob did not release its running-job slot")
 	}
 }
+
+type answeringSession struct{ turn.IdentifiedSession }
+
+func (answeringSession) Send(context.Context, string) (turn.AgentResponse, error) {
+	return turn.AgentResponse{Message: "three open issues"}, nil
+}
+
+func TestRunJobNoticeCarriesTheAnswer(t *testing.T) {
+	memDir := t.TempDir()
+	job := addStoredJob(t, memDir)
+	c, rec := newJobCommandService(memDir, func(string) (turn.IdentifiedSession, *approval.Broker, error) {
+		return answeringSession{}, approval.NewBroker(), nil
+	})
+	c.runJob(job)
+	if notices := rec.all(); len(notices) != 1 || notices[0] != "job slash-job completed: ok\nthree open issues" {
+		t.Fatalf("notices = %q", notices)
+	}
+}

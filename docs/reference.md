@@ -48,7 +48,7 @@ never changes the final per-turn usage. Events from a delegated subagent's sessi
 
 ## Exit codes
 
-`invokr exec` and a prompt piped into `invokr` exit with:
+`invokr exec`, `invokr jobs run` and a prompt piped into `invokr` exit with:
 
 | Code | Meaning |
 |---|---|

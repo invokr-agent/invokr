@@ -136,6 +136,14 @@ func EncodePolicy(allowAll bool, tiers []string) (string, error) {
 	return strings.Join(tiers, ","), nil
 }
 
+// CheckPolicy is CheckTiers for the stored form.
+func CheckPolicy(stored string, declared []string) error {
+	if stored == PolicyAllowAll || stored == PolicyDeny {
+		return nil
+	}
+	return CheckTiers(strings.Split(stored, ","), declared)
+}
+
 // ParsePolicy is the one reader of the stored form.
 func ParsePolicy(stored string) TierPolicy {
 	if stored == PolicyDeny {

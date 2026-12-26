@@ -146,3 +146,32 @@ func TestRun_DrainsApprovalsPerPolicy(t *testing.T) {
 		}
 	}
 }
+
+func TestRun_UnfinishedRunIsNotOK(t *testing.T) {
+	store := newRunStore(t)
+	job := addRunJob(t, store, "deny")
+	session := &fakeSession{resp: turn.AgentResponse{Message: "half", StopReason: "step_limit"}}
+	var answer strings.Builder
+
+	err := jobs.Run(context.Background(), session, approval.NewBroker(), store, job, jobs.RunOptions{Answer: &answer})
+	if !errors.Is(err, turn.ErrUnfinished) || answer.String() != "half\n" {
+		t.Fatalf("err = %v, answer = %q", err, answer.String())
+	}
+	if got := lastStatus(t, store); got != "error: run not finished: step_limit" {
+		t.Fatalf("status = %q", got)
+	}
+}
+
+func TestRun_StoredUnknownTierIsRefused(t *testing.T) {
+	store := newRunStore(t)
+	job := addRunJob(t, store, "read-only,browser_automation")
+	session := &fakeSession{approve: true, broker: approval.NewBroker()}
+
+	err := jobs.Run(context.Background(), session, session.broker, store, job, jobs.RunOptions{})
+	if err == nil || session.decided != nil || !strings.Contains(lastStatus(t, store), `unknown permission "browser_automation"`) {
+		t.Fatalf("err = %v, decided = %v", err, session.decided)
+	}
+	if err := jobs.Run(context.Background(), session, session.broker, store, job, jobs.RunOptions{ToolTiers: []string{"browser_automation"}}); err != nil {
+		t.Fatalf("tier of an installed tool refused: %v", err)
+	}
+}

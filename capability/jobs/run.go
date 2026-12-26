@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"fmt"
+	"io"
 
 	"github.com/invokr-agent/invokr/capability/approval"
 	"github.com/invokr-agent/invokr/platform/turn"
@@ -15,6 +16,11 @@ type RunOptions struct {
 	FailOnToolError bool
 	// Logger reports RecordRun bookkeeping failures; nil silences them.
 	Logger *zap.Logger
+	// Answer receives the model's answer; nil drops it.
+	Answer io.Writer
+	// ToolTiers are the tiers installed toolbox tools raise, on top of the
+	// built-in ones a stored policy may name.
+	ToolTiers []string
 }
 
 // Run executes job's prompt on the caller-supplied session, auto-deciding
@@ -23,6 +29,10 @@ type RunOptions struct {
 // stays free of runtime dependencies (platform/runtime imports jobs, not the
 // other way around).
 func Run(ctx context.Context, session turn.Session, broker *approval.Broker, store *Store, job Job, opts RunOptions) error {
+	if err := approval.CheckPolicy(job.ApprovalPolicy, opts.ToolTiers); err != nil {
+		RecordStatus(store, job.ID, "error: "+err.Error(), opts.Logger)
+		return fmt.Errorf("jobs: %s: %w", job.Name, err)
+	}
 	stop := drainApprovals(broker, approval.ParsePolicy(job.ApprovalPolicy))
 	defer stop()
 
@@ -30,6 +40,9 @@ func Run(ctx context.Context, session turn.Session, broker *approval.Broker, sto
 	if err != nil {
 		RecordStatus(store, job.ID, "error: "+err.Error(), opts.Logger)
 		return err
+	}
+	if opts.Answer != nil {
+		_, _ = fmt.Fprintln(opts.Answer, resp.Message)
 	}
 	for _, failure := range resp.ToolFailures {
 		if failure.Kind == turn.OutcomeKindDenied {
@@ -42,6 +55,10 @@ func Run(ctx context.Context, session turn.Session, broker *approval.Broker, sto
 		status := fmt.Sprintf("error: %d tool failure(s)", len(resp.ToolFailures))
 		RecordStatus(store, job.ID, status, opts.Logger)
 		return fmt.Errorf("jobs: %s: %s", job.Name, status)
+	}
+	if err := resp.Unfinished(); err != nil {
+		RecordStatus(store, job.ID, "error: "+err.Error(), opts.Logger)
+		return fmt.Errorf("jobs: %s: %w", job.Name, err)
 	}
 	RecordStatus(store, job.ID, "ok", opts.Logger)
 	return nil
