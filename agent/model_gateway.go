@@ -559,9 +559,7 @@ func (g *OpenAIModelGateway) completeAttempt(ctx context.Context, messages []inf
 	if noThink {
 		messages = withThinkingPrefill(messages)
 	}
-	if g.reasoningLevel(model) != "" {
-		g.providerContext.awaitProbe(ctx)
-	}
+	g.providerContext.awaitProbe(ctx)
 	req, err := clients.ApplyModelOptions(g.completionRequest(model, messages, sessionID, disableTools), g.modelOptionSettings())
 	if err != nil {
 		return completionOutput{}, err

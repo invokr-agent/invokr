@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/netip"
@@ -314,6 +315,10 @@ func (c *Client) Local() bool {
 	return ip.IsLoopback() || ip.IsPrivate() || ip.IsUnspecified() || host == "localhost" || host == "host.docker.internal" || strings.HasSuffix(host, ".local")
 }
 
+// ErrServerLoading is a server that answers, but not yet with a model
+// (llama-server's 503 while it loads one).
+var ErrServerLoading = errors.New("the model server is still loading")
+
 // getJSON GETs endpoint into out. found is false on 404/405 so optional
 // endpoints are not failures; other non-2xx statuses are errors.
 func (c *Client) getJSON(ctx context.Context, endpoint string, out any) (found bool, err error) {
@@ -331,6 +336,9 @@ func (c *Client) getJSON(ctx context.Context, endpoint string, out any) (found b
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed {
 		return false, nil
+	}
+	if resp.StatusCode == http.StatusServiceUnavailable {
+		return false, fmt.Errorf("%s: %w", endpoint, ErrServerLoading)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return false, fmt.Errorf("%s: unexpected status %d", endpoint, resp.StatusCode)

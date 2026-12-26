@@ -2,6 +2,7 @@ package agent
 
 import (
 	"net/http"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -63,5 +64,38 @@ func TestLevelIsKeptPerModel(t *testing.T) {
 	session.SetModel("local-llama")
 	if got := session.ReasoningEffort().Level; got != "high" {
 		t.Fatalf("back on the first model = %q, want high", got)
+	}
+}
+
+// The first request waits for the server check, also with no level chosen and
+// also when the first answer to the check is "still loading".
+func TestFirstRequestWaitsForTheServerCheck(t *testing.T) {
+	t.Setenv("INVOKR_HOME", t.TempDir())
+	for _, level := range []string{"", "high"} {
+		var checks atomic.Int32
+		loading := func(w http.ResponseWriter) {
+			time.Sleep(100 * time.Millisecond)
+			if checks.Add(1) < 3 {
+				http.Error(w, "loading model", http.StatusServiceUnavailable)
+				return
+			}
+			llamaProps(w)
+		}
+		var known atomic.Bool
+		server := newFakeServer(t, loading, func(w http.ResponseWriter, r *http.Request, n int) {
+			known.Store(checks.Load() >= 3)
+			delta(w, `{"content":"done"}`)
+			finish(w, "stop")
+		})
+		session := newFakeServerSession(t, server, events.NewOrderedDispatcher(zap.NewNop()), config.AgentConfig{ReasoningEffort: level})
+		if _, err := session.Send(t.Context(), "hi"); err != nil {
+			t.Fatal(err)
+		}
+		if !known.Load() {
+			t.Errorf("level %q: the first request went out before the server check", level)
+		}
+		if got := server.request(1)["reasoning_effort"]; level != "" && got != level {
+			t.Errorf("first request: reasoning_effort = %v, want %s", got, level)
+		}
 	}
 }

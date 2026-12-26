@@ -3,6 +3,7 @@ package agent
 import (
 	"cmp"
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -19,7 +20,8 @@ type ProviderContext struct {
 	model                  string
 	// caps is the /props probe result for the active model; reset on SetModel.
 	caps clients.ProviderMetadata
-	// probed closes once the running probe got its first answer or failure.
+	// probed closes once the running probe got its first answer or failure;
+	// a server that is still loading has given neither.
 	probed chan struct{}
 	// logger is optional; nil (the default in tests) simply mutes the
 	// minimum-window warning below.
@@ -184,9 +186,9 @@ func (r *Runner) refreshProviderMetadata(model string) {
 
 const probeWait = 5 * time.Second
 
-// awaitProbe holds a request that carries a reasoning level until the provider
-// is known: before that the level has no field to go in. A server that does not
-// answer the probe delays the request by probeWait at most.
+// awaitProbe holds a request until the provider is known: before that a
+// reasoning level has no field to go in and the window is a guess. A server
+// that does not answer the probe delays the request by probeWait at most.
 func (c *ProviderContext) awaitProbe(ctx context.Context) {
 	if c == nil {
 		return
@@ -229,7 +231,9 @@ func (r *Runner) loadProviderMetadata(model string, answered func()) {
 		default:
 			r.logger.Debug("provider metadata unavailable", zap.String("model", model), zap.Int("attempt", attempt+1), zap.Error(err))
 		}
-		answered()
+		if !errors.Is(err, clients.ErrServerLoading) {
+			answered()
+		}
 		select {
 		case <-r.backgroundContext.Done():
 			return
