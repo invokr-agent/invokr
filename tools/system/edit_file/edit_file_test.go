@@ -626,3 +626,111 @@ func TestEditRejectsMissingEditsAndLegacyFieldsWithoutWriting(t *testing.T) {
 		})
 	}
 }
+
+func TestOverlappingEditNamesEntriesAndLines(t *testing.T) {
+	wsp, root := testPolicy(t)
+	write(t, root, "a.txt", "alpha beta\ngamma\n")
+	_, err := plan(t, wsp, editArgs{Path: "a.txt", Edits: []editOp{
+		{Old: "alpha beta", New: "x"},
+		{Old: "beta", New: "y"},
+	}})
+	if err == nil {
+		t.Fatal("expected overlap error")
+	}
+	got := err.Error()
+	if !strings.Contains(got, "edits[0] and edits[1]") {
+		t.Fatalf("missing entry numbers: %s", got)
+	}
+	if !strings.Contains(got, "line 1") {
+		t.Fatalf("missing line coverage: %s", got)
+	}
+	if !strings.Contains(got, "merge") || !strings.Contains(got, "No changes were written") {
+		t.Fatalf("want merge + no-write notice: %s", got)
+	}
+	if data, rerr := os.ReadFile(filepath.Join(root, "a.txt")); rerr != nil || string(data) != "alpha beta\ngamma\n" {
+		t.Fatalf("file changed: %q %v", data, rerr)
+	}
+}
+
+func TestOverlappingEditNamesLinesForMultilineOverlap(t *testing.T) {
+	wsp, root := testPolicy(t)
+	write(t, root, "a.txt", "a\nbb\nc\nd\n")
+	_, err := plan(t, wsp, editArgs{Path: "a.txt", Edits: []editOp{
+		{Old: "a\nbb", New: "X"},
+		{Old: "bb\nc", New: "Y"},
+	}})
+	if err == nil {
+		t.Fatal("expected overlap error")
+	}
+	if got := err.Error(); !strings.Contains(got, "lines 1-2") || !strings.Contains(got, "lines 2-3") {
+		t.Fatalf("expected line ranges lines 1-2 and lines 2-3, got: %s", got)
+	}
+	if data, rerr := os.ReadFile(filepath.Join(root, "a.txt")); rerr != nil || string(data) != "a\nbb\nc\nd\n" {
+		t.Fatalf("file changed: %q %v", data, rerr)
+	}
+}
+
+// A whitespace-only old matches an empty line as a zero-length span, which
+// shares its start with the longer edit beside it: the longer span must sort
+// first, or the collision is never seen and both replacements are spliced.
+func TestOverlapRefusesZeroLengthSpanCollision(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		edits []editOp
+	}{
+		{"longer first", []editOp{{Old: "\nb", New: "X"}, {Old: "  ", New: "Y"}}},
+		{"shorter first", []editOp{{Old: "  ", New: "Y"}, {Old: "\nb", New: "X"}}},
+		{"enclosing span", []editOp{{Old: "a\n\nb", New: "X"}, {Old: "  ", New: "Y"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wsp, root := testPolicy(t)
+			write(t, root, "a.txt", "a\n\nb")
+			_, err := plan(t, wsp, editArgs{Path: "a.txt", Edits: tc.edits})
+			if err == nil || !strings.Contains(err.Error(), "overlapping edits") {
+				t.Fatalf("err = %v", err)
+			}
+			if strings.Contains(err.Error(), "2-1") {
+				t.Fatalf("line range runs backwards: %v", err)
+			}
+			got, readErr := os.ReadFile(filepath.Join(root, "a.txt"))
+			if readErr != nil || string(got) != "a\n\nb" {
+				t.Fatalf("file changed: %q %v", got, readErr)
+			}
+		})
+	}
+}
+
+func TestIdenticalDuplicateEditsCountOnce(t *testing.T) {
+	wsp, root := testPolicy(t)
+	write(t, root, "a.txt", "alpha beta\n")
+	p, err := plan(t, wsp, editArgs{Path: "a.txt", Edits: []editOp{
+		{Old: "alpha beta", New: "x"},
+		{Old: "alpha beta", New: "x"}, // identical duplicate
+	}})
+	if err != nil {
+		t.Fatalf("identical duplicates must not error: %v", err)
+	}
+	if p.replaced != 1 || p.updated != "x\n" {
+		t.Fatalf("updated = %q replaced = %d, want %q and 1", p.updated, p.replaced, "x\n")
+	}
+}
+
+func TestConflictStillFails(t *testing.T) {
+	wsp, root := testPolicy(t)
+	write(t, root, "a.txt", "one\ntwo\n")
+	if _, err := plan(t, wsp, editArgs{Path: "a.txt", Edits: []editOp{
+		{Old: "one", New: "uno"},
+		{Old: "two", New: "dos"},
+	}}); err != nil {
+		t.Fatalf("non-overlapping edits should succeed: %v", err)
+	}
+	if _, err := plan(t, wsp, editArgs{Path: "a.txt", Edits: []editOp{
+		{Old: "one", New: "uno"},
+		{Old: "one", New: "UNO"},
+	}}); err == nil {
+		t.Fatal("expected error for a genuine conflict")
+	}
+	if data, rerr := os.ReadFile(filepath.Join(root, "a.txt")); rerr != nil || string(data) != "one\ntwo\n" {
+		t.Fatalf("file changed: %q %v", data, rerr)
+	}
+}
