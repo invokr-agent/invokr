@@ -2,6 +2,7 @@ package read_file
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -25,8 +26,39 @@ const (
 	multiReadNoticeBytes = 1024
 )
 
+// PathList carries the files a read call names. The advertised shape is a
+// list, but a small model sends one bare filename, or the list as a string;
+// each decodes to the same files. A number, an object or a list that is not
+// all strings is reported, never guessed at.
+type PathList []string
+
+func (paths *PathList) UnmarshalJSON(raw []byte) error {
+	var single string
+	if json.Unmarshal(raw, &single) == nil {
+		// A null or "" carries no name at all: leave paths empty so the caller
+		// reports the missing paths rather than opening an empty filename.
+		if single == "" {
+			return nil
+		}
+		var packed []string
+		if json.Unmarshal([]byte(strings.TrimSpace(single)), &packed) == nil {
+			*paths = PathList(packed)
+			return nil
+		}
+		*paths = PathList{single}
+		return nil
+	}
+	var items []string
+	if json.Unmarshal(raw, &items) != nil {
+		return fmt.Errorf("paths must be a list of file paths or one file path")
+	}
+	*paths = PathList(items)
+	return nil
+}
+
 type readArgs struct {
-	Paths  []string `json:"paths" desc:"Files to read, whole, each under a === path === header. Give every file you need in this one call; a single file is a list of one."`
+	Paths  PathList `json:"paths" desc:"Files to read, whole, each under a === path === header. Give every file you need in this one call; a single file is a list of one."`
+	Path   string   `json:"path,omitempty"`
 	Offset int      `json:"offset,omitempty" desc:"1-based first line to return. Defaults to 1."`
 	Limit  int      `json:"limit,omitempty" desc:"Maximum lines to return, capped at 5000."`
 }
@@ -36,22 +68,44 @@ func RegisterReadFileTool(c core.NativeRegistrar, wsp workspace.Policy) {
 		Spec: core.ToolSpec{
 			Name: "read", Description: "Read workspace text verbatim. Batch needed files in paths; use a one-item list for one file. offset/limit apply only to single-file reads. Absolute paths outside the workspace need the user's approval when /reads ask is on.",
 			Example:    `{"name":"read","arguments":{"paths":["README.md","src/app.py","src/models.py"]}}`,
-			Parameters: core.SchemaFor[readArgs](), Metadata: core.ReadWorkspaceMetadata("workspace", core.ToolCapabilities{ReadsWorkspace: true}),
+			Parameters: core.SchemaFor[readArgs](core.WithOnly("paths", "offset", "limit")), Metadata: core.ReadWorkspaceMetadata("workspace", core.ToolCapabilities{ReadsWorkspace: true}),
 		},
+		Decode: decodeCall,
 		Execute: func(ctx context.Context, args readArgs) (string, error) {
 			if err := approveOutside(ctx, args.Paths, wsp); err != nil {
 				return "", err
 			}
-			switch len(args.Paths) {
-			case 0:
-				return "", errors.New("paths is required: a list of files to read, one entry for a single file")
-			case 1:
+			if len(args.Paths) == 1 {
 				return runReadFile(ctx, args.Paths[0], args, wsp)
-			default:
-				return runReadFiles(ctx, args.Paths, wsp), nil
 			}
+			return runReadFiles(ctx, args.Paths, wsp), nil
 		},
 	})
+}
+
+// decodeCall is read's one argument decoder: `paths` wins when it names at
+// least one file, otherwise the singular `path` does. Go's own key matching
+// decides the winner when a call repeats the key as `paths` and `Paths`.
+func decodeCall(call *core.ToolCall) (readArgs, error) {
+	args, err := core.DecodeOptionalToolArgs[readArgs](call)
+	if err != nil {
+		return args, err
+	}
+	if len(args.Paths) == 0 && args.Path != "" {
+		args.Paths = PathList{args.Path}
+	}
+	if len(args.Paths) == 0 {
+		return args, errors.New("paths is required: a list of files to read, one entry for a single file")
+	}
+	return args, nil
+}
+
+// ReadPaths lists the files a read call opens. Approval uses it rather than
+// parsing the arguments on its own: approval and read use the same decoder,
+// so both see the same files.
+func ReadPaths(call *core.ToolCall) ([]string, error) {
+	args, err := decodeCall(call)
+	return args.Paths, err
 }
 
 // approveOutside asks once for every path beyond the roots; denying it refuses

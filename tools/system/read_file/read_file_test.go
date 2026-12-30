@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -105,6 +106,56 @@ func TestReadFilePagesWithOffsetAndLimit(t *testing.T) {
 	}
 }
 
+// A small model sends {"path":"a.txt"} or {"paths":"a.txt"}, and may repeat
+// the key in another spelling; every accepted form has to decode to the same
+// files the approval layer saw.
+func TestReadCallDecodesEveryPathForm(t *testing.T) {
+	for _, given := range []struct {
+		arguments string
+		paths     []string
+		offset    int
+	}{
+		{`{"paths":["a.txt","b.txt"]}`, []string{"a.txt", "b.txt"}, 0},
+		{`{"paths":"a.txt"}`, []string{"a.txt"}, 0},
+		{`{"path":"a.txt"}`, []string{"a.txt"}, 0},
+		{`{"Path":"a.txt"}`, []string{"a.txt"}, 0},
+		{`{"Paths":["a.txt","b.txt"]}`, []string{"a.txt", "b.txt"}, 0},
+		{`{"path":"b.txt","paths":["a.txt"]}`, []string{"a.txt"}, 0},
+		{`{"paths":"b.txt","Paths":["a.txt"]}`, []string{"a.txt"}, 0},
+		{`{"paths":["a.txt"],"Paths":"b.txt"}`, []string{"b.txt"}, 0},
+		{`{"paths":[],"path":"a.txt"}`, []string{"a.txt"}, 0},
+		{`{"paths":null,"path":"a.txt"}`, []string{"a.txt"}, 0},
+		{`{"paths":"","path":"a.txt"}`, []string{"a.txt"}, 0},
+		{`{"paths":"[\"a.txt\",\"b.txt\"]"}`, []string{"a.txt", "b.txt"}, 0},
+		{`{"path":"p.txt","offset":3,"limit":2}`, []string{"p.txt"}, 3},
+	} {
+		call := &core.ToolCall{Name: "read", Arguments: []byte(given.arguments)}
+		args, err := decodeCall(call)
+		if err != nil || !slices.Equal(args.Paths, given.paths) || args.Offset != given.offset {
+			t.Fatalf("%s: %v, %v", given.arguments, args.Paths, err)
+		}
+		if listed, err := ReadPaths(call); err != nil || !slices.Equal(listed, given.paths) {
+			t.Fatalf("%s: approval sees %v, %v", given.arguments, listed, err)
+		}
+	}
+}
+
+// A wrong type is reported, not turned into a guessed filename; a null or
+// empty `paths` names no file at all, so the call still asks for paths.
+func TestReadCallRejectsWrongPathTypes(t *testing.T) {
+	for _, arguments := range []string{`{}`, `{"paths":null}`, `{"paths":""}`} {
+		args, err := decodeCall(&core.ToolCall{Name: "read", Arguments: []byte(arguments)})
+		if err == nil || !strings.Contains(err.Error(), "paths is required") {
+			t.Fatalf("%s decoded to %v, %v", arguments, args.Paths, err)
+		}
+	}
+	for _, arguments := range []string{`{"paths":5}`, `{"paths":[5]}`, `{"paths":{"a":"b"}}`, `{"path":5}`} {
+		if args, err := decodeCall(&core.ToolCall{Name: "read", Arguments: []byte(arguments)}); err == nil {
+			t.Fatalf("%s decoded to %v", arguments, args.Paths)
+		}
+	}
+}
+
 func TestReadFileTruncationMarkerAbsentOnCompleteRead(t *testing.T) {
 	wsp, root := testPolicy(t, false)
 	if err := os.WriteFile(filepath.Join(root, "s.txt"), []byte("only line\n"), 0o600); err != nil {
@@ -146,6 +197,11 @@ func TestReadFileMetadataIsReadOnly(t *testing.T) {
 	caps := spec.Metadata.Capabilities
 	if caps.ExecutesCode || !caps.ReadsWorkspace || caps.WritesWorkspace {
 		t.Fatalf("capabilities = %+v, want read-only workspace", caps)
+	}
+	// The tolerated call shapes stay unadvertised: the model is still told paths.
+	properties, _ := spec.Parameters["properties"].(map[string]any)
+	if properties["path"] != nil || properties["paths"] == nil || properties["offset"] == nil || properties["limit"] == nil {
+		t.Fatalf("advertised properties = %v", properties)
 	}
 }
 
