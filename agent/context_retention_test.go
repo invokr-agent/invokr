@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -153,6 +154,31 @@ func TestPinnedResultIndicesBoundedToNewest(t *testing.T) {
 		if index < len(messages)-2*maxPinnedResults {
 			t.Fatalf("kept an old pin at %d; the cap must drop oldest first", index)
 		}
+	}
+}
+
+// read must report the files read opens, whatever shape the arguments take; a
+// shape the summary does not know would drop a file from the compaction summary
+// even though read happily opened it (#577).
+func TestReadPathsMatchesReadArgumentShapes(t *testing.T) {
+	tests := []struct {
+		name string
+		call inference.ToolCall
+		want []string
+	}{
+		{"batched", inference.ToolCall{ID: "r", Name: readFileToolName, Arguments: `{"paths":["a.txt","b.txt"]}`}, []string{"a.txt", "b.txt"}},
+		{"paths sent as one filename", inference.ToolCall{ID: "r", Name: readFileToolName, Arguments: `{"paths":"a.txt"}`}, []string{"a.txt"}},
+		{"singular path", inference.ToolCall{ID: "r", Name: readFileToolName, Arguments: `{"path":"a.txt"}`}, []string{"a.txt"}},
+		{"both keys, paths wins", inference.ToolCall{ID: "r", Name: readFileToolName, Arguments: `{"path":"p.txt","paths":"a.txt"}`}, []string{"a.txt"}},
+		{"empty arguments", inference.ToolCall{ID: "r", Name: readFileToolName, Arguments: `{}`}, nil},
+		{"another tool", inference.ToolCall{ID: "r", Name: "edit", Arguments: `{"paths":"a.txt"}`}, nil},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := readPaths(test.call); !slices.Equal(got, test.want) {
+				t.Fatalf("%s -> %v, want %v", test.call.Arguments, got, test.want)
+			}
+		})
 	}
 }
 

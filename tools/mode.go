@@ -8,6 +8,7 @@ import (
 
 	"github.com/invokr-agent/invokr/capability/approval"
 	"github.com/invokr-agent/invokr/tools/core"
+	"github.com/invokr-agent/invokr/tools/system/read_file"
 	"github.com/invokr-agent/invokr/tools/system/workspace"
 )
 
@@ -20,10 +21,21 @@ func operation(spec core.ToolSpec, call *core.ToolCall) approval.Request {
 	var args map[string]json.RawMessage
 	_ = json.Unmarshal(call.Arguments, &args)
 	subject := strings.TrimSpace(string(call.Arguments))
-	// A read carries every file in paths, so a deny grant has to see them all;
-	// matching only the first would let a batched call slip past it (#577).
+	// A read carries every file its arguments name, so a deny grant has to see
+	// them all; matching only the first would let a batched call slip past it
+	// (#577). read is decoded by read's own decoder, so no call shape hides a
+	// file from approval.
 	var paths []string
-	if json.Unmarshal(args["paths"], &paths) == nil && len(paths) > 0 {
+	if spec.Name == "read" {
+		var decodeErr error
+		paths, decodeErr = read_file.ReadPaths(call)
+		if decodeErr != nil {
+			paths = nil // a call read refuses opens nothing; the subject stays the raw arguments
+		}
+	} else if json.Unmarshal(args["paths"], &paths) != nil {
+		paths = nil
+	}
+	if len(paths) > 0 {
 		subject = paths[0]
 	}
 	for _, key := range []string{"command", "path", "url"} {
@@ -59,7 +71,11 @@ func (c *Caller) beginCall(ctx context.Context, entry nativeEntry, call *core.To
 		// Resolve every path a batched read carries: replacing the list with
 		// the subject alone left a deny grant blind to path[1:] (#577).
 		if len(req.Paths) > 0 {
-			req.Paths = resolveEach(wsp, req.Paths)
+			// Approval and read resolve with the same two policies: the restricted one
+			// maps an absolute path that does not exist onto the workspace root, so
+			// listing all three forms lets approval see the files read opens.
+			req.Paths = slices.Concat(req.Paths, resolveEach(wsp, req.Paths),
+				resolveEach(workspace.NewWorkspacePolicy(c.app.App.Workspace), req.Paths))
 		} else if path, err := wsp.Resolve(req.Subject); err == nil {
 			req.Paths = []string{wsp.DisplayPath(path)}
 		}

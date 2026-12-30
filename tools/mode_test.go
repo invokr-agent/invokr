@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -127,5 +128,46 @@ func TestDenyGrantMatchesAnyPathOfABatchedRead(t *testing.T) {
 	call := &core.ToolCall{Name: "read", Arguments: []byte(`{"paths":["./open.txt","./secret"]}`)}
 	if _, err := c.HandleCall(context.Background(), call); err == nil {
 		t.Fatal("denied path read as the second entry of a batched call")
+	}
+}
+
+// Approval and read use the same decoder and the same workspace policies, so
+// every call shape read accepts - `path`, `Path`, or `paths` as a list or a
+// string, relative or absolute - reaches the store with the files read opens.
+func TestDeniedReadContentStaysHiddenForEveryAcceptedForm(t *testing.T) {
+	root := t.TempDir()
+	for name, body := range map[string]string{"open.txt": "public body", "secret": "DENIED-CONTENT"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store := approval.NewStore("")
+	if _, err := store.Add(approval.Grant{Deny: true, Tool: "read", ArgPattern: "secret", Scope: approval.ScopeGlobal, ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	p := approval.NewPolicy(approval.Auto, false)
+	p.SetStore(store, nil)
+	c := NewCaller(core.CallerDeps{App: config.AppConfig{Workspace: config.WorkspaceConfig{Root: root}}, Policy: p, Approver: &modeTestApprover{}})
+	defer c.Close()
+
+	for _, arguments := range []string{
+		`{"paths":["./open.txt","./secret"]}`,
+		`{"paths":"./secret"}`,
+		`{"path":"./secret"}`,
+		`{"Path":"./secret"}`,
+		`{"Paths":["./open.txt","./secret"]}`,
+		`{"paths":["./open.txt","./secret"],"Paths":"./secret"}`,
+		`{"paths":"./secret","Paths":["./open.txt","./secret"]}`,
+		`{"Paths":"./secret","paths":["./open.txt","./secret"]}`,
+		`{"path":"./open.txt","paths":["./open.txt","./secret"]}`,
+		`{"Paths":"./secret","path":"./open.txt"}`,
+		`{"path":"/secret"}`,
+		`{"paths":["/secret"]}`,
+		`{"paths":["./open.txt","/secret"]}`,
+	} {
+		out, err := c.HandleCall(context.Background(), &core.ToolCall{Name: "read", Arguments: []byte(arguments)})
+		if err == nil || strings.Contains(out, "DENIED-CONTENT") {
+			t.Fatalf("%s: err=%v out=%q", arguments, err, out)
+		}
 	}
 }
