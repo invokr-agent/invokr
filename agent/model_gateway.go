@@ -522,19 +522,24 @@ func (g *OpenAIModelGateway) nudgeEmptyCompletion(ctx context.Context, sessionID
 // treats the cut as an unfinished turn rather than a final answer (#443).
 func (g *OpenAIModelGateway) retryWithoutThinking(ctx context.Context, sessionID string, output *completionOutput) bool {
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	output.lengthRetried = g.lengthRetriesUsed > 0
 	if !reasoningExhausted(*output) {
+		g.mu.Unlock()
 		return false
 	}
 	if g.lengthRetriesUsed >= maxLengthRetries {
 		output.lengthExhausted = true
+		g.mu.Unlock()
 		return false
 	}
 	g.lengthRetriesUsed, g.reasoningOverflowRetries = g.lengthRetriesUsed+1, g.reasoningOverflowRetries+1
 	output.lengthRetried = true
-	events.Notice(ctx, g.events, sessionID, g.parentSessionID, fmt.Sprintf("%s, retry %d of %d", events.LengthLimitNotice, g.lengthRetriesUsed, maxLengthRetries))
-	g.logger.Warn("completion hit the output limit with no tool call; retrying with thinking disabled", zap.Int("attempt", g.lengthRetriesUsed))
+	attempt := g.lengthRetriesUsed
+	g.mu.Unlock()
+	// The notice receiver may read gateway state under g.mu (the TUI does while
+	// it draws), so send the notice unlocked.
+	events.Notice(ctx, g.events, sessionID, g.parentSessionID, fmt.Sprintf("%s, retry %d of %d", events.LengthLimitNotice, attempt, maxLengthRetries))
+	g.logger.Warn("completion hit the output limit with no tool call; retrying with thinking disabled", zap.Int("attempt", attempt))
 	return true
 }
 
