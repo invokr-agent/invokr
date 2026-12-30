@@ -26,7 +26,7 @@ import (
 type editArgs struct {
 	Path    string   `json:"path" desc:"Workspace-relative or absolute path to edit."`
 	Content *string  `json:"content,omitempty" desc:"Full file contents. Set this instead of edits to create or overwrite the whole file, including an empty file."`
-	Edits   []editOp `json:"edits,omitempty" desc:"One or more replacements against the original file; required unless content or delete is set. Overlapping replacements fail atomically."`
+	Edits   []editOp `json:"edits,omitempty" desc:"One or more replacements against the original file; required unless content or delete is set. Overlapping replacements fail atomically; an exact duplicate is applied once."`
 	DryRun  bool     `json:"dry_run,omitempty" desc:"Validate the edit and report the outcome without writing."`
 	Delete  bool     `json:"delete,omitempty" desc:"Delete the file at path instead of editing it. Give no edits with it."`
 }
@@ -84,7 +84,7 @@ func RegisterEditFileTool(c core.NativeRegistrar, dispatcher events.Dispatcher, 
 	core.Register(c, core.Tool[preparedEdit]{
 		Spec: core.ToolSpec{
 			Name:        "edit",
-			Description: "Modify one file at path. Choose content (create/overwrite, including empty files; creates parent directories), edits (existing file), or delete. Batch replacements in edits: each oldText matches the original file uniquely unless replace_all=true; newText replaces it. Overlaps fail atomically. Never combine content, edits, or delete. dry_run validates without writing.",
+			Description: "Modify one file at path. Choose content (create/overwrite, including empty files; creates parent directories), edits (existing file), or delete. Batch replacements in edits: each oldText matches the original file uniquely unless replace_all=true; newText replaces it. Overlaps fail atomically; an exact duplicate is applied once. Never combine content, edits, or delete. dry_run validates without writing.",
 			Example:     `{"name":"edit","arguments":{"path":"README.md","edits":[{"oldText":"## Usage","newText":"## Usage\n\nRun the CLI."}]}}`,
 			Parameters:  editSchema(),
 			Metadata:    core.WriteWorkspaceAskMetadata("workspace", core.ToolCapabilities{ReadsWorkspace: true, WritesWorkspace: true}),
@@ -228,6 +228,14 @@ func prepareDelete(plan preparedEdit) (preparedEdit, error) {
 	return plan, nil
 }
 
+// editChange is one replacement located in the original file: a byte span, the
+// replacement text, and the edits[] index that produced it.
+type editChange struct {
+	span [2]int
+	text string
+	edit int
+}
+
 // applyOriginalOps locates all replacements in the original file and writes
 // them only after every match and overlap has been validated.
 func applyOriginalOps(content string, args editArgs, display, eol string) (string, int, error) {
@@ -235,11 +243,7 @@ func applyOriginalOps(content string, args editArgs, display, eol string) (strin
 	if err != nil {
 		return "", 0, err
 	}
-	type change struct {
-		span [2]int
-		text string
-	}
-	var changes []change
+	var changes []editChange
 	for i, op := range ops {
 		spans, lineRung, err := replacementSpans(content, op.Old, op.ReplaceAll)
 		if err != nil {
@@ -250,19 +254,46 @@ func applyOriginalOps(content string, args editArgs, display, eol string) (strin
 		}
 		text, spans := replacementFor(content, op.New, spans, lineRung, eol)
 		for _, span := range spans {
-			changes = append(changes, change{span, text})
+			changes = append(changes, editChange{span, text, i})
 		}
 	}
-	slices.SortFunc(changes, func(a, b change) int { return cmp.Compare(a.span[0], b.span[0]) })
+	// Longest span first at a shared start: the shorter one coming first hides
+	// the overlap against the longer one behind it.
+	slices.SortFunc(changes, func(a, b editChange) int {
+		return cmp.Or(cmp.Compare(a.span[0], b.span[0]), cmp.Compare(b.span[1], a.span[1]))
+	})
+	// Sorting leaves edits that match the same region with the same text adjacent,
+	// so a repeated edit is written once instead of failing against itself.
+	changes = slices.CompactFunc(changes, func(a, b editChange) bool {
+		return a.span == b.span && a.text == b.text
+	})
 	for i := 1; i < len(changes); i++ {
 		if changes[i].span[0] < changes[i-1].span[1] {
-			return "", 0, fmt.Errorf("edit %s: overlapping edits; merge them into one replacement. No changes were written", display)
+			return "", 0, overlapError(display, content, changes[i-1], changes[i])
 		}
 	}
 	for _, c := range slices.Backward(changes) {
 		content = content[:c.span[0]] + c.text + content[c.span[1]:]
 	}
 	return content, len(changes), nil
+}
+
+// Aim the retry at the pair to merge: entry numbers plus line coverage spare
+// the model the guesswork, and nothing is written yet, so the batch is whole.
+func overlapError(display, content string, a, b editChange) error {
+	return fmt.Errorf("edit %s: overlapping edits[%d] and edits[%d]; edits[%d] covers %s, edits[%d] covers %s; merge overlapping edits into one. No changes were written", display, a.edit, b.edit, a.edit, lineRange(content, a.span), b.edit, lineRange(content, b.span))
+}
+
+// lineRange renders a byte span as the line, or line range, it covers. A zero
+// length span (a whitespace-only old that matched an empty line) has no last
+// byte: the clamp keeps it from naming a backwards range, or slicing before
+// offset 0.
+func lineRange(content string, span [2]int) string {
+	start := strings.Count(content[:span[0]], "\n") + 1
+	if end := strings.Count(content[:max(span[0], span[1]-1)], "\n") + 1; end != start {
+		return fmt.Sprintf("lines %d-%d", start, end)
+	}
+	return fmt.Sprintf("line %d", start)
 }
 
 // editOpsFor validates replacements on an existing file.
