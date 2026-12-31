@@ -90,13 +90,15 @@ func TestApplyEnvIgnoresUnsetAndUnparsable(t *testing.T) {
 	}
 }
 
-// TestApplyEnvLastNameWins covers a tag naming several variables.
-func TestApplyEnvLastNameWins(t *testing.T) {
+// TestApplyEnvProviderKey: only INVOKR_PROVIDER_API_KEY is a config knob. The
+// OpenAI variable is deliberately untagged so it never lands on whatever address
+// invokr was configured to talk to; APIKeyFor decides where it may go.
+func TestApplyEnvProviderKey(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "from-openai")
 	cfg := AppConfig{}
 	applyEnv(&cfg)
-	if cfg.Provider.APIKey != "from-openai" {
-		t.Fatalf("APIKey = %q, want from-openai", cfg.Provider.APIKey)
+	if cfg.Provider.APIKey != "" {
+		t.Fatalf("OPENAI_API_KEY = %q reached provider.api_key", cfg.Provider.APIKey)
 	}
 
 	t.Setenv("INVOKR_PROVIDER_API_KEY", "from-invokr")
@@ -104,6 +106,21 @@ func TestApplyEnvLastNameWins(t *testing.T) {
 	applyEnv(&cfg)
 	if cfg.Provider.APIKey != "from-invokr" {
 		t.Fatalf("APIKey = %q, want from-invokr", cfg.Provider.APIKey)
+	}
+}
+
+// A tag may name several variables; they are applied in listed order, so the last
+// one set wins. ProviderConfig no longer uses that form, but applyEnv supports it.
+func TestApplyEnvTagOrder(t *testing.T) {
+	type twoNames struct {
+		Key string `env:"FIRST_NAME,LAST_NAME"`
+	}
+	t.Setenv("FIRST_NAME", "first")
+	t.Setenv("LAST_NAME", "last")
+	cfg := twoNames{}
+	applyEnv(&cfg)
+	if cfg.Key != "last" {
+		t.Fatalf("Key = %q, want last", cfg.Key)
 	}
 }
 

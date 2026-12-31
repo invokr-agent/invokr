@@ -190,6 +190,24 @@ func SetWorkspaceReads(path, reads string) error {
 	})
 }
 
+// SetContextCompactPercent sets agent.context_compact_percent; 0 removes it,
+// which means automatic. A context_warning_percent that is not below percent is
+// removed too: automatic, the warning always comes first.
+func SetContextCompactPercent(path string, percent int) error {
+	return editRawConfig(path, true, func(raw map[string]any) error {
+		if percent != 0 {
+			agent := childMap(raw, "agent")
+			agent["context_compact_percent"] = percent
+			if warning, ok := agent["context_warning_percent"].(float64); ok && warning >= float64(percent) {
+				delete(agent, "context_warning_percent")
+			}
+		} else if agent, ok := raw["agent"].(map[string]any); ok {
+			delete(agent, "context_compact_percent")
+		}
+		return nil
+	})
+}
+
 // editRawConfig patches raw values, never resolved defaults or environment.
 // Setup/seeding permit missing or empty files; router edits require valid JSON.
 func editRawConfig(path string, create bool, edit func(map[string]any) error) error {

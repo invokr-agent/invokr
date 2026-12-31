@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/invokr-agent/invokr/capability/syntax"
 	"github.com/invokr-agent/invokr/clients"
@@ -113,5 +114,35 @@ func TestWithThinkingDisabledZeroesReasoningEffort(t *testing.T) {
 	}
 	if _, ok := withThinkingDisabled(nil)["reasoning_effort"]; ok {
 		t.Fatal("reasoning_effort added when it was never set")
+	}
+}
+
+// slowProbeProvider answers the metadata probe only after a request could
+// already have gone out.
+type slowProbeProvider struct{ *scriptedProvider }
+
+func (slowProbeProvider) Metadata(context.Context, string) (clients.ProviderMetadata, error) {
+	time.Sleep(100 * time.Millisecond)
+	return clients.ProviderMetadata{ContextWindowTokens: 32768, Reasoning: clients.ReasoningLlamaCpp, EnableThinking: true}, nil
+}
+
+func TestFirstRequestCarriesTheChosenLevel(t *testing.T) {
+	for _, level := range []string{"none", "high"} {
+		provider := slowProbeProvider{&scriptedProvider{outputs: []*inference.Response{{Message: inference.Message{Content: `{"type":"reply","message":"ok"}`}}}}}
+		pc := NewProviderContext(0, "test")
+		runner := &Runner{provider: provider, providerContext: pc, backgroundContext: t.Context(), logger: zap.NewNop()}
+		gateway := &OpenAIModelGateway{
+			provider: provider, model: "test", settings: config.AgentConfig{NativeToolRequestsDisabled: true},
+			tools: &tools.Caller{}, syntax: syntax.NewTaggedJSONSyntax(), logger: zap.NewNop(),
+			events: events.NewOrderedDispatcher(zap.NewNop()), providerContext: pc, reasoningEffort: level,
+		}
+		runner.refreshProviderMetadata("test")
+		if _, err := gateway.Continue(t.Context(), ContinueModelRequest{SessionID: "s1", Messages: []inference.Message{inference.UserMessage("hi")}}); err != nil {
+			t.Fatal(err)
+		}
+		extra := provider.requests[0].Extra
+		if _, off := extra["chat_template_kwargs"]; extra["reasoning_effort"] != level || off != (level == "none") {
+			t.Errorf("%s: first request carries %v", level, extra)
+		}
 	}
 }

@@ -136,15 +136,25 @@ func shellText(output string) string {
 var exitCodeLine = regexp.MustCompile(`(?m)\n?^\[exit code -?\d+\]$`)
 
 // patchRenderer owns the diff sub-block under a writing tool: apply_patch
-// records its patch text, edit rebuilds a patch-shaped diff from the call's
-// arguments (see editedFileDiff), and both render through the same DiffView.
+// records its patch text, edit reports the file before and after, or else gets
+// a patch-shaped diff rebuilt from the call's arguments (see editedFileDiff),
+// and both render through the same DiffView.
 // Collapsed it keeps the maxDiffLines preview cap; expanded it shows the whole
 // recorded diff.
 type patchRenderer struct{}
 
+// hasDiff trusts a known file change over the arguments: entries that change
+// nothing have a patch, but no diff.
+func (m message) hasDiff() bool {
+	if m.editFile.path != "" {
+		return m.editFile.before != m.editFile.after
+	}
+	return m.toolDiff != ""
+}
+
 func (patchRenderer) Summary(m message, width int) string {
 	line := settledToolLine(m, width)
-	if m.toolDiff == "" {
+	if !m.hasDiff() {
 		return line
 	}
 	return line + "\n" + renderEditDiff(m.editFile, m.toolDiff, width, maxDiffLines)
@@ -152,7 +162,7 @@ func (patchRenderer) Summary(m message, width int) string {
 
 func (patchRenderer) Detail(m message, width int) string {
 	line := settledToolLine(m, width)
-	if m.toolDiff == "" {
+	if !m.hasDiff() {
 		return withOutputBlock(line, m.toolOutput, "", width, 0)
 	}
 	return line + "\n" + renderEditDiff(m.editFile, m.toolDiff, width, 0)

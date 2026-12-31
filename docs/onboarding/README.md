@@ -18,7 +18,7 @@ make verify                    # test + lint — run before every commit
 
 You need a local OpenAI-compatible server (llama.cpp `llama-server`, LM Studio,
 vLLM, …) or a remote endpoint via `--base-url` / `INVOKR_BASE_URL` +
-`OPENAI_API_KEY`. Module is `github.com/antonikliment/invokr`, Go 1.26.
+`INVOKR_PROVIDER_API_KEY` (an `OPENAI_API_KEY` in the environment is used only for https://api.openai.com and its regional hosts). Module is `github.com/antonikliment/invokr`, Go 1.26.
 
 ## The guides
 

@@ -34,7 +34,11 @@ func ResultFilterForConfig(cfg config.ToolboxConfig, logger *zap.Logger) core.Re
 	}
 	resolvedBin, err := lookupTokfBin(bin)
 	if err != nil {
-		logger.Warn("tokf result filtering disabled", zap.String("bin", bin), zap.Error(err))
+		level := zap.WarnLevel
+		if bin == constants.DefaultTokfBin { // optional, and nobody asked for it
+			level = zap.InfoLevel
+		}
+		logger.Log(level, "tokf result filtering disabled", zap.String("bin", bin), zap.Error(err))
 		return core.NoopResultFilter{}
 	}
 	cfg.TokfBin = resolvedBin
@@ -87,7 +91,7 @@ func (f *TokfResultFilter) FilterToolResult(ctx context.Context, meta core.ToolR
 	return stdout.String(), nil
 }
 
-func runningFromGoTestBinary() bool {
+var runningFromGoTestBinary = func() bool {
 	exe, err := os.Executable()
 	return err == nil && strings.HasSuffix(filepath.Base(exe), ".test")
 }

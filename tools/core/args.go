@@ -54,6 +54,44 @@ func unwrapStringifiedArgs[T any](args *T, call *ToolCall, err error) error {
 	return err
 }
 
+// UnwrapArguments returns the call a model wrapped once more, as
+// {"arguments":{…}} or {"name":"<tool>","arguments":{…}}, with the inner object
+// or the JSON string holding it in its place; any other call comes back as it
+// is. Do it before the first look at the arguments: policy, approval and
+// execution must all judge the same ones. schema is the tool's own: without
+// declared parameters, or with one called arguments, the wrapper may be meant.
+func UnwrapArguments(call *ToolCall, schema map[string]any) *ToolCall {
+	properties := schemaProperties(schema)
+	if _, own := properties["arguments"]; own || len(properties) == 0 {
+		return call
+	}
+	unwrapped := *call
+	unwrapped.Arguments = InnerArguments(call.Name, call.Arguments)
+	return &unwrapped
+}
+
+// InnerArguments is the argument object inside that wrapper, or raw itself. It
+// knows no schema: a call that is to run goes through UnwrapArguments.
+func InnerArguments(tool string, raw json.RawMessage) json.RawMessage {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return raw
+	}
+	inner := fields["arguments"]
+	delete(fields, "arguments")
+	var name string
+	if json.Unmarshal(fields["name"], &name) == nil && name == tool {
+		delete(fields, "name")
+	}
+	if text := unwrapString(inner, "{"); text != nil {
+		inner = text
+	}
+	if len(fields) > 0 || len(inner) == 0 || inner[0] != '{' {
+		return raw
+	}
+	return inner
+}
+
 // unwrapString returns the JSON value a string carries when its text starts
 // with one of starts and is valid JSON, or nil. Text that is itself a JSON
 // string is left alone: those quotes are part of the value the model meant.

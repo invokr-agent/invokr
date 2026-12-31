@@ -153,7 +153,7 @@ func renderResponseHeader(width int) string {
 }
 
 // silentServerAfter is how long a turn may go without any output before the
-// thinking line says the model server has not replied: long enough for a
+// working line says the model server has not replied: long enough for a
 // local model's prompt processing, short enough that a dead server is not
 // mistaken for a slow one.
 const silentServerAfter = 30 * time.Second
@@ -163,7 +163,7 @@ func renderThinking(frame string, since, heard time.Time, width int) string {
 		line := ui.Invokr.Warn.Render(frame + " waiting for the model server")
 		return wrapText(line+"   "+ui.Invokr.Muted.Render("no output for "+formatDuration(time.Since(heard))+" · esc to stop"), width)
 	}
-	return renderRunning(frame, "thinking", ui.Invokr.Info, since, width)
+	return renderRunning(frame, "working", ui.Invokr.Info, since, width)
 }
 
 // renderRunning is renderThinking's shape with a caller-chosen label and style,
@@ -461,6 +461,9 @@ func renderApprovalQueuePanel(items []approval.QueueItem, cursor int, expanded b
 		always.SetHelp("a", fmt.Sprintf("always for %dh, this project: %s", standingGrantHours, patternLabel(items[min(cursor, len(items)-1)].Pending.Tool, pattern)))
 		bindings = append(bindings, always)
 	}
+	if expanded {
+		keys.ExpandItem.SetHelp("v", "hide details")
+	}
 	bindings = append(bindings, keys.DenyItem, keys.ExpandItem)
 	if len(items) > 1 {
 		move := key.NewBinding(key.WithKeys("up", "down"), key.WithHelp("↑↓", "choose"))
@@ -518,7 +521,7 @@ func renderQueueItemLine(item approval.QueueItem, selected, expanded bool, detai
 	// A diff's own header names the file, so the subject would only repeat it;
 	// a content hash is for grants to match, and the summary shows the code;
 	// a patch's summary lists the same paths with what happens to each.
-	for _, line := range elideSubject(subject, max(1, width-4), min(rows, approvalSubjectLines)) {
+	for _, line := range subjectPreview(req, subject, expanded, rows, width-4) {
 		if req.Diff != nil || isCodeHash(req.Tool, subject) || req.Tool == patchTool {
 			break
 		}
@@ -533,6 +536,16 @@ func renderQueueItemLine(item approval.QueueItem, selected, expanded bool, detai
 		lines = append(lines, approvalDetailPage(req, detailOffset, rows, width)...)
 	}
 	return strings.Join(lines, "\n")
+}
+
+// subjectPreview is the start of the command, shorter when the details below
+// repeat it and need the room. Two rows of it show in any window.
+func subjectPreview(req approval.Request, subject string, expanded bool, rows, width int) []string {
+	limit, more := approvalSubjectLines, "… (v for full)"
+	if expanded && strings.Contains(req.Details, subject) {
+		limit, more = 3, "…"
+	}
+	return elideSubject(subject, max(1, width), max(3, min(rows, limit)), more)
 }
 
 const patchTool = "apply_patch"
@@ -682,7 +695,7 @@ const approvalSubjectLines = 6
 // elideSubject breaks a command line at its pipeline boundaries so a long
 // pipeline reads as one stage per line instead of wrapping mid-token, then
 // caps the result — the full text stays in the details view.
-func elideSubject(subject string, width, maxLines int) []string {
+func elideSubject(subject string, width, maxLines int, more string) []string {
 	lines := []string{}
 	for i, segment := range splitPipeline(subject) {
 		if i > 0 {
@@ -691,7 +704,7 @@ func elideSubject(subject string, width, maxLines int) []string {
 		lines = append(lines, wrapLines(segment, width)...)
 	}
 	if len(lines) > maxLines {
-		lines = append(lines[:maxLines-1:maxLines-1], "… (v for full)")
+		lines = append(lines[:maxLines-1:maxLines-1], more)
 	}
 	return lines
 }
@@ -802,7 +815,7 @@ const contextMeterWidth = 16
 // renderContextStatus is the footer's right-hand cell: "ctx ████░░░░ 12.4k / 128k".
 // It replaces the pre-redesign full-width bar plus "context: …" line, which
 // together took two rows above the input.
-func renderContextStatus(usage turn.TokenUsage, width, compactPercent int) string {
+func renderContextStatus(usage turn.TokenUsage, width, warningPercent, compactPercent int) string {
 	if !usage.Available && usage.ContextWindowTokens <= 0 {
 		return ""
 	}
@@ -812,7 +825,7 @@ func renderContextStatus(usage turn.TokenUsage, width, compactPercent int) strin
 		return label + " " + ui.Invokr.Muted.Render(formatTokensCompact(used)) // window unknown: no bare "?"
 	}
 	count := formatTokensCompact(used) + " / " + formatTokensCompact(usage.ContextWindowTokens)
-	style, fill := contextColors(contextPercent(usage), compactPercent)
+	style, fill := contextColors(contextPercent(usage), warningPercent, compactPercent)
 	barWidth := min(contextMeterWidth, width-ansi.StringWidth("ctx  "+count))
 	if barWidth < 4 {
 		return label + " " + style.Render(count)
@@ -820,11 +833,11 @@ func renderContextStatus(usage turn.TokenUsage, width, compactPercent int) strin
 	return label + " " + tuikit.NewMeter(barWidth, fill).View(int(contextPercent(usage)+0.5)) + " " + style.Render(count)
 }
 
-func contextColors(percent float64, compactPercent int) (lipgloss.Style, color.Color) {
+func contextColors(percent float64, warningPercent, compactPercent int) (lipgloss.Style, color.Color) {
 	switch {
 	case percent >= float64(compactPercent):
 		return ui.Invokr.Danger, ui.Invokr.Palette.Red
-	case percent >= constants.ContextWarningPercent:
+	case percent >= float64(warningPercent):
 		return ui.Invokr.Warn, ui.Invokr.Palette.Yellow
 	default:
 		return ui.Invokr.Info, ui.Invokr.Palette.Blue
@@ -849,18 +862,12 @@ func sectionRule(label string, width int) string {
 
 // cursorDisplayRow reports the wrapped row the cursor sits on. The textarea
 // indexes prompt rows by display line while Line() counts logical lines, so a
-// soft-wrapped draft makes the two disagree; walking the cursor up on a copy
-// borrows the textarea's own wrap logic rather than re-deriving it.
+// soft-wrapped draft makes the two disagree. The real cursor's position has the
+// row, and only a focused textarea without a virtual cursor gives it; ta is a
+// copy, and its prompt is replaced because the caller is the prompt function.
 func cursorDisplayRow(ta textarea.Model) int {
-	// The rows above the cursor inside its own line come straight from
-	// LineInfo; stepping up through them would rehash that whole line once per
-	// row, which is what made a long one-line draft slow to type into. Only the
-	// earlier lines are walked.
-	rows := ta.LineInfo().RowOffset
-	ta.CursorStart()
-	for ta.Line() > 0 || ta.LineInfo().RowOffset > 0 {
-		ta.CursorUp()
-		rows++
-	}
-	return rows
+	ta.SetPromptFunc(0, func(textarea.PromptInfo) string { return "" })
+	ta.SetVirtualCursor(false)
+	ta.Focus()
+	return ta.Cursor().Y + ta.ScrollYOffset()
 }

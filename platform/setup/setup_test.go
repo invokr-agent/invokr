@@ -345,6 +345,26 @@ func readConfig(t *testing.T, path string) config.AppConfig {
 	return cfg
 }
 
+// A fresh setup config must leave the context percents absent: WithDefaults
+// used to persist 95/99, which pinned compaction at the limit and left no
+// room for a reply (#600).
+func TestEnsureConfiguredLeavesContextPercentsUnset(t *testing.T) {
+	home := t.TempDir()
+
+	result, err := EnsureConfigured(home, Answers{ProviderBaseURL: DefaultProviderBaseURL})
+	if err != nil {
+		t.Fatalf("EnsureConfigured returned error: %v", err)
+	}
+
+	data, err := os.ReadFile(result.ConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(data, []byte("context_compact_percent")) || bytes.Contains(data, []byte("context_warning_percent")) {
+		t.Fatalf("fresh config wrote context percents: %s", data)
+	}
+}
+
 // The syntax theme is the one optional answer: blank means "match the
 // terminal", which the config stores as an absent value rather than a name.
 func TestQuestionnaireRecordsTheOptionalSyntaxTheme(t *testing.T) {

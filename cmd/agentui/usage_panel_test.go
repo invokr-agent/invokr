@@ -1,6 +1,7 @@
 package agentui
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/invokr-agent/invokr/platform/turn"
+	"github.com/invokr-agent/invokr/surface/ui"
 )
 
 // TestUsageEighthsIsValidUTF8 covers the byte-slice bug: the eighth blocks are
@@ -70,7 +72,7 @@ func TestUsagePlainText(t *testing.T) {
 		LatestCachedPromptTokens: 9920}
 	breakdown := usageBreakdownOf(usage, turn.ContextBreakdown{})
 	percent := compactionThreshold(nil, usage.ContextWindowTokens)
-	got := usagePlainText(usage, breakdown, usageGroups(breakdown), 9400, percent)
+	got := usagePlainText(usage, breakdown, usageGroups(breakdown), 9400, 70, percent)
 	for _, want := range []string{"■ unsplit", "    prompt", "■ history", "last reply", "□ free", "compacts at 89%", "cached 80%",
 		"/compact reclaims an estimated 9.4k"} {
 		if !strings.Contains(got, want) {
@@ -80,7 +82,7 @@ func TestUsagePlainText(t *testing.T) {
 	if strings.Contains(got, "instructions") || strings.Contains(got, "\x1b") || strings.Contains(got, "▸") {
 		t.Fatalf("plain /usage misfiled the prompt, kept colour or a cursor:\n%s", got)
 	}
-	if got := usagePlainText(usage, breakdown, usageGroups(breakdown), 0, percent); strings.Contains(got, "/compact reclaims") {
+	if got := usagePlainText(usage, breakdown, usageGroups(breakdown), 0, 70, percent); strings.Contains(got, "/compact reclaims") {
 		t.Fatalf("plain /usage advertised a zero reclaim:\n%s", got)
 	}
 }
@@ -401,7 +403,7 @@ func TestUsagePromptSplitSitsInTheSessionBlock(t *testing.T) {
 	// plain mode keeps the same lines, stripped of colour
 	group := usageGroup{Name: "history", Style: lipgloss.Style{}, Rows: []usageRow{
 		{Label: "tool results", Tokens: 83_790}}}
-	plain := strings.Split(usagePlainText(usage, breakdown, []usageGroup{group}, 0, 89), "\n")
+	plain := strings.Split(usagePlainText(usage, breakdown, []usageGroup{group}, 0, 70, 89), "\n")
 	if tail := plain[len(plain)-1]; !strings.HasPrefix(tail, strings.Repeat(" ", valueIndent)+"prompt ") {
 		t.Fatalf("plain /usage prompt line = %q, want the same indent as the panel", tail)
 	}
@@ -428,5 +430,35 @@ func TestUsageAnswerSurvivesAnEstimatedThinkingTurn(t *testing.T) {
 	}
 	if !strings.Contains(session, "reasoning ~600 of 900 (67%)") || strings.Contains(session, "100%") {
 		t.Fatalf("session line over an estimated thinking turn = %q", session)
+	}
+}
+
+type thresholdSession struct {
+	turn.Session
+	warning, compact int
+}
+
+func (s thresholdSession) WarningThreshold() int    { return s.warning }
+func (s thresholdSession) CompactionThreshold() int { return s.compact }
+func (s thresholdSession) Usage() turn.TokenUsage {
+	return turn.TokenUsage{Available: true, ContextWindowTokens: 1000, LatestPromptTokens: 550}
+}
+
+// The footer and /usage warn where the session does.
+func TestContextWarningFollowsTheSession(t *testing.T) {
+	for _, tc := range []struct {
+		warning int
+		warns   bool
+	}{{50, true}, {60, false}} {
+		session := thresholdSession{warning: tc.warning, compact: 90}
+		text := fmt.Sprintf("warning at %d%%", tc.warning)
+		if got := plainContextText(session, nil); strings.Contains(got, text) != tc.warns || strings.Contains(got, "warning at") != tc.warns {
+			t.Errorf("warning %d: /usage:\n%s", tc.warning, got)
+		}
+		m := &model{session: session, usage: session.Usage(), hasUsage: true}
+		style := map[bool]lipgloss.Style{true: ui.Invokr.Warn, false: ui.Invokr.Info}[tc.warns]
+		if got := m.contextStatus(80); !strings.HasSuffix(got, style.Render("550 / 1k")) {
+			t.Errorf("warning %d: footer %q", tc.warning, got)
+		}
 	}
 }

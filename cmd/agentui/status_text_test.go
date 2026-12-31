@@ -16,7 +16,7 @@ func TestStatusNamesARunningToolAndASmallWindow(t *testing.T) {
 	}
 	m.sending = true
 	m.chatLog.Append(message{role: "tool", toolName: "shell", toolStatus: toolRunning})
-	if tail := ansi.Strip(m.chatTail()); !strings.Contains(tail, "running a tool") || strings.Contains(tail, "thinking") {
+	if tail := ansi.Strip(m.chatTail()); !strings.Contains(tail, "running a tool") || strings.Contains(tail, "working") {
 		t.Fatalf("status while a tool runs = %q", tail)
 	}
 }

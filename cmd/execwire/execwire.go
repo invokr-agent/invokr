@@ -13,9 +13,9 @@ const (
 	// KeyServedModel is the model the provider reported serving, present when
 	// the provider echoes one.
 	KeyServedModel = "served_model"
-	KeySystem = "system"
-	KeyReasoning = "reasoning"
-	KeyUsage = "usage"
+	KeySystem      = "system"
+	KeyReasoning   = "reasoning"
+	KeyUsage       = "usage"
 )
 
 // Event-type values emitted on the `type` field.

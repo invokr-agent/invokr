@@ -3,9 +3,11 @@ package clients
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	inference "github.com/rivt-ai/go-inference-router"
@@ -478,3 +480,36 @@ func TestClient_MetadataDetectsOtherReasoningScales(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// An entry that is not openai-compatible runs in its own provider process and
+// keeps its key there; probes built from its address must carry no key, even
+// when the entry has one.
+func TestClient_ProbesCarryNoKeyForOtherProviderType(t *testing.T) {
+	var mu sync.Mutex
+	var auths []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		auths = append(auths, r.Header.Get("Authorization"))
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"m","object":"list","data":[]}`)
+	}))
+	defer server.Close()
+	client := NewClient(server.URL + "/v1")
+	client.Router = RouterSpec{
+		Active:    "p",
+		Providers: map[string]RouterProvider{"p": {Type: "openai", BaseURL: server.URL + "/v1", APIKey: "secret-openai"}},
+		Profiles:  map[string]RouterProfile{"p": {Provider: "p", Model: "m"}},
+	}
+	if _, err := client.Metadata(context.Background(), "m"); err != nil {
+		t.Fatal(err)
+	}
+	if len(auths) == 0 {
+		t.Fatal("the probe never reached the server")
+	}
+	for _, auth := range auths {
+		if auth != "" {
+			t.Fatalf("probe carried %q; an openai-type entry keeps its key in its own provider process", auth)
+		}
+	}
+}

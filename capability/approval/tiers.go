@@ -45,6 +45,43 @@ func NewTierPolicy(allowAll bool, tiers []string) TierPolicy {
 	return policy
 }
 
+// knownTiers lists every --allow word invokr accepts: the four names a human
+// types plus every internal tier name, including those of tools switched off
+// now, so --allow names them even when the tool is not loaded. The tiers the
+// loaded tools ask for (an installed toolbox tool's own permission) arrive as
+// `declared`. Listing names never widens what a policy approves.
+var knownTiers = []string{
+	"read-only", "tests", "write", "network",
+	constants.ShellTierReadonly, constants.ShellTierWrite, constants.ShellTierNetwork,
+	constants.CodeInterpreterTierCodeExecution, constants.CodeInterpreterTierReadWorkspace, constants.CodeInterpreterTierArtifactWrite,
+	constants.WebSearchPolicyTier,
+	"publish", "dangerous", "mcp_tool", "outside_access", "delegate_task",
+	"tool_enable", "write_workspace", "retrieval_index_write", "read_session", "executes_code",
+}
+
+// ValidateTierNames refuses an --allow word that is no permission invokr knows.
+func ValidateTierNames(tiers []string, declared []string) error {
+	for _, tier := range tiers {
+		name := strings.TrimSpace(tier)
+		if name == "" {
+			continue
+		}
+		if reservedTier(name) {
+			return fmt.Errorf("--allow takes permission names; %q and %q are reserved (use --allow-all)", PolicyAllowAll, PolicyDeny)
+		}
+		if !slices.Contains(knownTiers, name) && !slices.Contains(declared, name) {
+			return fmt.Errorf("unknown permission %q; use read-only, tests, write, network", name)
+		}
+	}
+	return nil
+}
+
+// reservedTier reports a permission name that spells a stored-policy keyword.
+func reservedTier(name string) bool {
+	name = strings.TrimSpace(name)
+	return name == PolicyAllowAll || name == PolicyDeny
+}
+
 // testRunners are the commands --allow tests lets run: a project's own test
 // entry points, which build and run its code but are what a "why does this
 // fail" question needs.
@@ -102,8 +139,7 @@ func EncodePolicy(allowAll bool, tiers []string) (string, error) {
 	if allowAll {
 		return PolicyAllowAll, nil
 	}
-	reserved := func(t string) bool { t = strings.TrimSpace(t); return t == PolicyAllowAll || t == PolicyDeny }
-	if slices.ContainsFunc(strings.Split(strings.Join(tiers, ","), ","), reserved) {
+	if slices.ContainsFunc(strings.Split(strings.Join(tiers, ","), ","), reservedTier) {
 		return "", fmt.Errorf("--allow takes tier names; %q and %q are reserved (use --allow-all)", PolicyAllowAll, PolicyDeny)
 	}
 	if len(tiers) == 0 {

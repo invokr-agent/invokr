@@ -27,6 +27,14 @@ func write(t *testing.T, root, name, content string) {
 	}
 }
 
+func prepareEdit(call *core.ToolCall, wsp workspace.Policy) (preparedEdit, error) {
+	p, err := decodeEdit(call, wsp)
+	if err != nil {
+		return p, err
+	}
+	return planEdit(p)
+}
+
 func plan(t *testing.T, wsp workspace.Policy, args editArgs) (preparedEdit, error) {
 	t.Helper()
 	data, err := json.Marshal(args)
@@ -46,15 +54,14 @@ func contentPlan(t *testing.T, wsp workspace.Policy, path, content string) (prep
 }
 
 func replaceIn(content, oldText, newText string, all bool, eol string) (string, int, error) {
-	spans, lineRung, err := replacementSpans(content, oldText, all)
+	changes, err := opChanges(content, editOp{Old: oldText, New: newText, ReplaceAll: all}, eol)
 	if err != nil {
 		return "", 0, err
 	}
-	replacement, spans := replacementFor(content, newText, spans, lineRung, eol)
-	for _, span := range slices.Backward(spans) {
-		content = content[:span[0]] + replacement + content[span[1]:]
+	for _, c := range slices.Backward(changes) {
+		content = content[:c.span[0]] + c.text + content[c.span[1]:]
 	}
-	return content, len(spans), nil
+	return content, len(changes), nil
 }
 
 func TestReplaceInExactUnique(t *testing.T) {
@@ -95,31 +102,31 @@ func TestReplaceInLadderTrailingWhitespace(t *testing.T) {
 }
 
 func TestReplaceInLadderIndentation(t *testing.T) {
-	got, _, err := replaceIn("func f() {\n\treturn 1\n}\n", "  return 1", "  return 2", false, "\n")
+	got, _, err := replaceIn("func f() {\n\treturn 1\n}\n", "\t\treturn 1", "\t\treturn 2", false, "\n")
 	if err != nil {
 		t.Fatalf("replaceIn: %v", err)
 	}
-	if got != "func f() {\n  return 2\n}\n" {
+	if got != "func f() {\n\treturn 2\n}\n" {
 		t.Fatalf("got %q", got)
 	}
 }
 
 func TestReplaceInNotFoundSuggestsClosestLine(t *testing.T) {
-	err := notFoundError("alpha beta\ngamma\n", "alpha bota")
-	if err == nil || !strings.Contains(err.Error(), "closest match in the file:\nalpha beta\n") || !strings.Contains(err.Error(), `old line 1: you gave "alpha bota", the file has "alpha beta"`) {
+	err := notFoundError("alpha beta\ngamma\n", "alpha bota", false)
+	if err == nil || !strings.Contains(err.Error(), "closest match in the file:\nalpha beta\n") || !strings.Contains(err.Error(), `oldText line 1: you gave "alpha bota", the file has "alpha beta"`) {
 		t.Fatalf("err = %v", err)
 	}
 }
 
 func TestReplaceInNotFoundQuotesMultiLineContext(t *testing.T) {
-	err := notFoundError("alpha\nbeta\ngamma\n", "alpha\nbota")
-	if err == nil || !strings.Contains(err.Error(), "closest match in the file:\nalpha\nbeta\n") || !strings.Contains(err.Error(), `old line 2: you gave "bota", the file has "beta"`) {
+	err := notFoundError("alpha\nbeta\ngamma\n", "alpha\nbota", false)
+	if err == nil || !strings.Contains(err.Error(), "closest match in the file:\nalpha\nbeta\n") || !strings.Contains(err.Error(), `oldText line 2: you gave "bota", the file has "beta"`) {
 		t.Fatalf("err = %v", err)
 	}
 }
 
 func TestReplaceInNotFoundNoResemblance(t *testing.T) {
-	err := notFoundError("alpha\n", "zeta")
+	err := notFoundError("alpha\n", "zeta", false)
 	if err == nil || !strings.Contains(err.Error(), "nothing resembles") || !strings.Contains(err.Error(), "into oldText") {
 		t.Fatalf("err = %v", err)
 	}
@@ -161,6 +168,36 @@ func TestEditFileWritesReplacement(t *testing.T) {
 	content, _ := os.ReadFile(filepath.Join(root, "a.txt"))
 	if string(content) != "one\nthree\n" {
 		t.Fatalf("content = %q", content)
+	}
+}
+
+// read shows a file that is not UTF-8 with replaced characters. Those must not
+// get into the file, and an edit elsewhere in it leaves its real bytes alone.
+func TestEditKeepsBytesThatAreNotUTF8(t *testing.T) {
+	wsp, root := testPolicy(t)
+	const before = "func a() {\n\tx := 1 // caf\xe9 au lait\n\ty := 2\n\tuse(x, y)\n}\ntwo\n"
+	write(t, root, "latin1.txt", before)
+	shown := string([]rune(before))
+	changed := strings.Replace(shown, "y := 2", "y := 5", 1)
+	block := func(text string) string { return strings.TrimSuffix(text, "two\n") }
+	for name, args := range map[string]editArgs{
+		"one line":   {Path: "latin1.txt", Edits: []editOp{{Old: "x := 1 // caf\uFFFD", New: "x := 3 // caf\uFFFD"}}},
+		"block":      {Path: "latin1.txt", Edits: []editOp{{Old: block(shown), New: block(changed)}}},
+		"whole file": {Path: "latin1.txt", Content: &changed},
+	} {
+		if p, err := plan(t, wsp, args); err == nil {
+			t.Errorf("%s: replaced characters would be written: %q", name, p.updated)
+		}
+	}
+	p, err := plan(t, wsp, editArgs{Path: "latin1.txt", Edits: []editOp{{Old: "two", New: "three"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runPreparedEdit(t.Context(), nil, p); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, filepath.Join(root, "latin1.txt")); got != strings.Replace(before, "two", "three", 1) {
+		t.Fatalf("content = %q", got)
 	}
 }
 
@@ -455,15 +492,13 @@ func TestBatchNotFoundHintQuotesTheFileOnDisk(t *testing.T) {
 }
 
 // "old not found in file" dominated r10's tool failures (21 of 24). The
-// tolerant rung matches text the model retyped with its own spacing — a tab
-// where the file has spaces, doubled internal spaces, a trailing space — but
-// only when it lands in one place.
+// tolerant rung matches text the model retyped with its own spacing — doubled
+// internal spaces, a trailing space — but only when it lands in one place, and
+// not with tabs for spaces: newText would bring them into the file.
 func TestEditFileMatchesOldWithDifferentSpacing(t *testing.T) {
 	for name, tc := range map[string]struct{ content, old string }{
-		"tab for spaces":    {"func f() {\n    return 1\n}\n", "func f() {\n\treturn 1\n}"},
-		"internal run":      {"import (\n\t\"os\"\n)\n\nfunc f(a, b int) {}\n", "func f(a,  b   int) {}"},
-		"trailing space":    {"a := 1   \nb := 2\n", "a := 1\nb := 2"},
-		"mixed indentation": {"if x {\n\t\ty = 2\n}\n", "if x {\n  y = 2\n}"},
+		"internal run":   {"import (\n\t\"os\"\n)\n\nfunc f(a, b int) {}\n", "func f(a,  b   int) {}"},
+		"trailing space": {"a := 1   \nb := 2\n", "a := 1\nb := 2"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, count, err := replaceIn(tc.content, tc.old, "REPLACED", false, "\n")
@@ -474,6 +509,17 @@ func TestEditFileMatchesOldWithDifferentSpacing(t *testing.T) {
 				t.Fatalf("replacement not applied: %q", got)
 			}
 		})
+	}
+}
+
+func TestEditFileRefusesTabsForSpaces(t *testing.T) {
+	for content, old := range map[string]string{
+		"func f() {\n    return 1\n}\n": "func f() {\n\treturn 1\n}",
+		"if x {\n\t\ty = 2\n}\n":        "if x {\n  y = 2\n}",
+	} {
+		if _, _, err := replaceIn(content, old, "REPLACED", false, "\n"); err != errOldNotFound {
+			t.Fatalf("%q: err = %v", old, err)
+		}
 	}
 }
 
@@ -493,12 +539,12 @@ func TestNotFoundResuppliesSurroundingLines(t *testing.T) {
 		lines = append(lines, fmt.Sprintf("line %d", i+1))
 	}
 	content := strings.Join(lines, "\n") + "\n"
-	err := notFoundError(content, "line 30\nline 31x")
+	err := notFoundError(content, "line 30\nline 31x", false)
 	if err == nil {
 		t.Fatalf("want an error")
 	}
 	got := err.Error()
-	for _, want := range []string{"line 28\n", "line 30\n", "line 33\n", "current text, lines 28-33", "closest match to old starts at line 30", "do not retype it from memory", "into oldText"} {
+	for _, want := range []string{"line 28\n", "line 30\n", "line 33\n", "current text, lines 28-33", "closest match to oldText starts at line 30", "do not retype it from memory", "into oldText"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %q in %s", want, got)
 		}
@@ -509,7 +555,7 @@ func TestNotFoundResuppliesSurroundingLines(t *testing.T) {
 }
 
 func TestNotFoundNoResemblanceQuotesSmallFileWhole(t *testing.T) {
-	err := notFoundError("alpha\nbeta\ngamma\n", "zzzz")
+	err := notFoundError("alpha\nbeta\ngamma\n", "zzzz", false)
 	if err == nil || !strings.Contains(err.Error(), "nothing resembles") || !strings.Contains(err.Error(), "into oldText") {
 		t.Fatalf("err = %v", err)
 	}
@@ -525,7 +571,7 @@ func TestNotFoundNoResemblanceRefusesToDumpLargeFile(t *testing.T) {
 	for i := range resupplyWholeFileLines + 1 {
 		fmt.Fprintf(&b, "aaaa %d\n", i)
 	}
-	err := notFoundError(b.String(), "zzzz")
+	err := notFoundError(b.String(), "zzzz", false)
 	if err == nil {
 		t.Fatalf("want an error")
 	}

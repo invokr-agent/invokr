@@ -7,12 +7,14 @@ import (
 	"io"
 	"slices"
 
+	"github.com/invokr-agent/invokr/capability/approval"
 	"github.com/invokr-agent/invokr/config"
 	"github.com/invokr-agent/invokr/platform/logging"
 	"github.com/invokr-agent/invokr/platform/version"
 	"os"
 
 	appruntime "github.com/invokr-agent/invokr/platform/runtime"
+	"github.com/invokr-agent/invokr/tools/core"
 
 	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
@@ -108,9 +110,8 @@ func newRootCmd(app config.AppConfig, bootstrap runtimeBootstrap) (*cobra.Comman
 
 			activeRuntime = rt
 			logger = rt.Services().Logger
-
 			logger.Named("cmd").Debug("command initialized", zap.String("base_url", appConfig.Provider.BaseURL), zap.String("model", appConfig.Provider.Model), zap.String("log_level", appConfig.Log.Level), zap.String("log_format", appConfig.Log.Format), zap.String("log_output", appConfig.Log.Output), zap.String("log_filter", appConfig.Log.Filter))
-			return nil
+			return checkFlagNames(cmd, appConfig, rt.Services().ToolSpecs)
 		},
 		PersistentPostRunE: func(cmd *cobra.Command, args []string) error {
 			return cleanupActiveRuntime(cmd.ErrOrStderr(), &activeRuntime)
@@ -211,6 +212,35 @@ func cleanupActiveRuntime(w io.Writer, activeRuntime *commandRuntime) error {
 		return nil
 	}
 	return err
+}
+
+// checkFlagNames refuses a --tools or --allow word that is no tool and no
+// permission before a model turn runs; a typo there is otherwise a tool or a
+// permission silently missing from the run. Only words this command line named
+// are checked: a list from config.json or INVOKR_TOOLS may name a tool
+// installed on another machine, and that is not a typo to refuse here.
+func checkFlagNames(cmd *cobra.Command, appConfig config.AppConfig, specs []core.ToolSpec) error {
+	if cmd.Flags().Changed("tools") {
+		names := make([]string, 0, len(specs))
+		for _, spec := range specs {
+			names = append(names, spec.Name)
+		}
+		if err := appruntime.ValidateToolNames(appConfig.Tools.Allowlist, names, appConfig); err != nil {
+			return err
+		}
+	}
+	if cmd.Flags().Changed("allow") {
+		tiers, err := cmd.Flags().GetStringSlice("allow")
+		if err != nil {
+			return err
+		}
+		var declared []string
+		for _, spec := range specs {
+			declared = append(declared, spec.Metadata.Policy.Tiers...)
+		}
+		return approval.ValidateTierNames(tiers, declared)
+	}
+	return nil
 }
 
 func skipsRuntimeBootstrap(cmd *cobra.Command) bool {

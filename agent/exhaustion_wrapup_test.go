@@ -82,3 +82,18 @@ func TestStripToolCallMarkupDropsThePreamble(t *testing.T) {
 		}
 	}
 }
+
+// A run whose model gives no answer at all is unfinished too: the canned apology
+// is not an answer, so the ledger keeps a reason a caller can read.
+func TestNoAnswerRunCarriesAStopReason(t *testing.T) {
+	resp, err := testRunner(t, nil, []string{""}).Run(context.Background(), RunRequest{SessionID: "s1", Message: "run"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(resp.Message, "The model returned an empty response") {
+		t.Fatalf("Message = %q, want the empty-response fallback", resp.Message)
+	}
+	if resp.StopReason != stopReasonNoAnswer {
+		t.Fatalf("StopReason = %q, want %q", resp.StopReason, stopReasonNoAnswer)
+	}
+}

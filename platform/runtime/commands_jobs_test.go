@@ -131,3 +131,65 @@ func TestRunJobSessionFailureRecordsStatus(t *testing.T) {
 		t.Fatal("runJob did not release its running-job slot")
 	}
 }
+
+// The TUI notice is the only place a scheduled run's answer survives in a live
+// session, so it goes under the completion line rather than replacing it.
+func TestRunJobNoticeCarriesTheAnswer(t *testing.T) {
+	memDir := t.TempDir()
+	job := addStoredJob(t, memDir)
+	c, rec := newJobCommandService(memDir, func(string) (turn.IdentifiedSession, *approval.Broker, error) {
+		return &answerSession{}, nil, nil
+	})
+	c.running[job.Name] = struct{}{}
+
+	c.runJob(job)
+
+	want := "job " + job.Name + " completed: ok\nthree open issues"
+	notices := rec.all()
+	if len(notices) != 1 || notices[0] != want {
+		t.Fatalf("notices = %v, want %q", notices, want)
+	}
+	if got := storedStatus(t, memDir, job.ID); got == nil || *got != "ok" {
+		t.Fatalf("LastStatus = %v, want ok", got)
+	}
+}
+
+type answerSession struct{}
+
+func (answerSession) SessionID() string { return "job-chat" }
+
+func (answerSession) Send(context.Context, string) (turn.AgentResponse, error) {
+	return turn.AgentResponse{Message: "three open issues"}, nil
+}
+
+// cutOffSession answers, then the run is scored unfinished: the notice must
+// still show the answer under a status that is not "ok".
+type cutOffSession struct{}
+
+func (cutOffSession) SessionID() string { return "job-chat" }
+
+func (cutOffSession) Send(context.Context, string) (turn.AgentResponse, error) {
+	return turn.AgentResponse{Message: "two of five files triaged", StopReason: "step_limit"}, nil
+}
+
+// A run cut off by a budget limit reports "error: run not finished: <reason>",
+// and the answer it managed still sits under that line rather than vanishing.
+func TestRunJobNoticeCarriesAnswerUnderNonOKStatus(t *testing.T) {
+	memDir := t.TempDir()
+	job := addStoredJob(t, memDir)
+	c, rec := newJobCommandService(memDir, func(string) (turn.IdentifiedSession, *approval.Broker, error) {
+		return &cutOffSession{}, nil, nil
+	})
+	c.running[job.Name] = struct{}{}
+
+	c.runJob(job)
+
+	notices := rec.all()
+	if len(notices) != 1 {
+		t.Fatalf("notices = %v, want one notice", notices)
+	}
+	want := "job " + job.Name + " completed: error: jobs: " + job.Name + ": run not finished: step_limit\ntwo of five files triaged"
+	if notices[0] != want {
+		t.Fatalf("notices = %q, want %q", notices[0], want)
+	}
+}

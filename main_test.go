@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/invokr-agent/invokr/config"
 	"github.com/invokr-agent/invokr/constants"
 	"github.com/invokr-agent/invokr/platform/setup"
+	"github.com/invokr-agent/invokr/platform/turn"
 )
 
 func TestLoadStartupConfigRunsSetupBeforeConfigLoad(t *testing.T) {
@@ -134,5 +136,16 @@ func TestPromptTextCannotBroadenStoredProfile(t *testing.T) {
 		if err != nil || cfg.SessionMode != "auto" || len(cfg.Tools.Allowlist) == 0 {
 			t.Fatalf("args=%v lost stored researcher profile: mode=%q tools=%v err=%v", args, cfg.SessionMode, cfg.Tools.Allowlist, err)
 		}
+	}
+}
+
+// A run that stopped at a limit, or never answered, has to reach the process
+// exit code as 3; anything else keeps 1.
+func TestUnfinishedRunExitsThree(t *testing.T) {
+	if exitCode(turn.UnfinishedRun("step_limit")) != 3 {
+		t.Fatalf("exitCode(unfinished) = %d, want 3", exitCode(turn.UnfinishedRun("step_limit")))
+	}
+	if exitCode(errors.New("provider unreachable")) != 1 {
+		t.Fatalf("exitCode(ordinary error) = %d, want 1", exitCode(errors.New("provider unreachable")))
 	}
 }

@@ -64,7 +64,8 @@ func (m pickerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 		return m, nil
 	case tea.BackgroundColorMsg:
-		ui.Invokr = ui.NewTheme(msg.IsDark())
+		setTerminalGround(msg)
+		_ = loadTheme(savedTheme()) // the chat reports a broken theme
 		m.list.SetTheme(ui.Invokr.Palette)
 		return m, nil
 	case tea.KeyPressMsg:
@@ -158,6 +159,7 @@ func (m pickerModel) View() tea.View {
 	// whole screen and must not leave half-painted rows in scrollback.
 	v := tea.NewView(m.render())
 	v.AltScreen = true
+	v.BackgroundColor, v.ForegroundColor = ui.Invokr.Background, ui.Invokr.Foreground
 	return v
 }
 

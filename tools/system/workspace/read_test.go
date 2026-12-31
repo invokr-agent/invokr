@@ -23,7 +23,7 @@ func writeLines(t *testing.T, n int) string {
 
 func TestReadLineWindowCountsTotalLines(t *testing.T) {
 	path := writeLines(t, 50)
-	window, err := ReadLineWindow(path, 10, 5, 0)
+	window, err := ReadLineWindow(t.Context(), path, 10, 5, 1024)
 	if err != nil {
 		t.Fatalf("ReadLineWindow: %v", err)
 	}
@@ -33,22 +33,22 @@ func TestReadLineWindowCountsTotalLines(t *testing.T) {
 	if window.Text != "line 10\nline 11\nline 12\nline 13\nline 14\n" {
 		t.Fatalf("text = %q", window.Text)
 	}
-	if !strings.Contains(window.Marker(), `{"offset":15}`) {
-		t.Fatalf("marker = %q", window.Marker())
+	if !strings.Contains(window.Marker(""), `{"offset":15}`) {
+		t.Fatalf("marker = %q", window.Marker(""))
 	}
 
-	full, err := ReadLineWindow(path, 1, 100, 0)
+	full, err := ReadLineWindow(t.Context(), path, 1, 100, 1024)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if full.Truncated || full.Marker() != "" || full.Total != 50 {
-		t.Fatalf("full window = %+v marker=%q", full, full.Marker())
+	if full.Truncated || full.Marker("") != "" || full.Total != 50 {
+		t.Fatalf("full window = %+v marker=%q", full, full.Marker(""))
 	}
 }
 
 func TestReadLineWindowStopsAtByteCap(t *testing.T) {
 	path := writeLines(t, 100)
-	window, err := ReadLineWindow(path, 1, 100, 30)
+	window, err := ReadLineWindow(t.Context(), path, 1, 100, 30)
 	if err != nil {
 		t.Fatalf("ReadLineWindow: %v", err)
 	}
@@ -62,7 +62,7 @@ func TestReadLineWindowStopsAtByteCap(t *testing.T) {
 
 func TestReadLineWindowRejectsOffsetPastEOF(t *testing.T) {
 	path := writeLines(t, 3)
-	if _, err := ReadLineWindow(path, 10, 5, 0); err == nil || !strings.Contains(err.Error(), "past the end") {
+	if _, err := ReadLineWindow(t.Context(), path, 10, 5, 0); err == nil || !strings.Contains(err.Error(), "past the end") {
 		t.Fatalf("expected offset-past-EOF error, got %v", err)
 	}
 }

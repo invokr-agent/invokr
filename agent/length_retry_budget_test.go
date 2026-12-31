@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/invokr-agent/invokr/capability/syntax"
 	"github.com/invokr-agent/invokr/config"
@@ -165,6 +166,46 @@ func TestLengthCutRetryRecoversTheAnswer(t *testing.T) {
 	}
 	if len(kept) != len(msgs) {
 		t.Fatalf("kept %d messages, want the nudge and the cut partial left out of history", len(kept))
+	}
+}
+
+// noticeDispatcher calls ServedModel on the gateway for every notice, the way
+// the TUI does while it draws.
+type noticeDispatcher struct {
+	gw      *OpenAIModelGateway
+	notices int
+}
+
+func (d *noticeDispatcher) Dispatch(_ context.Context, e events.Event) {
+	if e.Type == events.EventNotice {
+		_ = d.gw.ServedModel()
+		d.notices++
+	}
+}
+
+// TestRetryWithoutThinkingDoesNotDeadlockTheGateway covers the freeze: the
+// notice retryWithoutThinking sends is dispatched to a handler that calls
+// ServedModel, which needs the same lock — holding it across the notice hangs.
+func TestRetryWithoutThinkingDoesNotDeadlockTheGateway(t *testing.T) {
+	provider := &scriptedProvider{outputs: []*inference.Response{
+		lengthCutResponse("thinking about it"),
+		{Message: inference.Message{Content: `{"type":"reply","message":"` + substantiveAnswer + `"}`}},
+	}}
+	gateway := testModelGateway(provider)
+	dispatcher := &noticeDispatcher{gw: gateway}
+	gateway.events = dispatcher
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _, _ = gateway.complete(context.Background(), []inference.Message{inference.UserMessage("run")}, "s1", false, false, 0)
+	}()
+	select {
+	case <-done:
+		if dispatcher.notices == 0 {
+			t.Fatal("complete returned without emitting the output-limit notice; the retry path is not exercised")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("complete did not return within 2s; retryWithoutThinking holds the lock across the notice while the handler waits for it (deadlock)")
 	}
 }
 

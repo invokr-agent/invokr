@@ -74,12 +74,14 @@ streamed, the runner dispatches the final answer as one delta at the end.
 - Token estimate: bytes/4, scale-calibrated against provider-reported prompt
   tokens each turn (`updateProviderUsage`, EWMA of observed scale, clamped
   0.25–4).
-- At `context_warning_percent` (70): send a notice, prefetch a summary in the
-  background (keyed by segment hash, reused if history unchanged).
-- At `context_compact_percent` (85) or `/compact`: keep messages[0:2] (system +
-  first user), insert `"Conversation summary:\n…"` as a *user* message (some
-  provider templates only allow system at position 0), keep the last 4
-  messages.
+- At `context_warning_percent` (not set: 70, always below the compaction point):
+  send a notice, prefetch a summary in the background (keyed by segment hash,
+  reused if history unchanged).
+- At `context_compact_percent` or `/compact`: not set means automatic, 6144
+  tokens stay free for a reply, between 80 and 95 %; a set percent wins. Keep
+  messages[0:2] (system + first user), insert `"Conversation summary:\n…"` as a
+  *user* message (some provider templates only allow system at position 0), keep
+  the last 4 messages.
 - If summarization fails: fall back to eliding old tool outputs (then tool-call
   arguments) until under budget.
 - The summarizer is `SummarizeConversation` on the gateway — a one-shot
@@ -118,5 +120,8 @@ For providers without native tool calling (`agent.native_tool_calling=false`):
   session already has history.
 - Both the runner and the gateway assume `messages[0]` is the system message
   and `messages[1]` the first user message; compaction preserves that shape.
-- Parallel native calls: results are written to distinct slice indices —
-  don't add shared mutable state to `processNativeCall` without a lock.
+- A reply whose native calls all only read runs them in parallel: results are
+  written to distinct slice indices — don't add shared mutable state to
+  `processNativeCall` without a lock. A reply where one call may change something
+  runs its calls one at a time in the order the model emitted them; a delegated
+  helper counts as one of those calls.

@@ -8,6 +8,7 @@ import (
 
 	"github.com/invokr-agent/invokr/capability/approval"
 	"github.com/invokr-agent/invokr/tools/core"
+	"github.com/invokr-agent/invokr/tools/system/read_file"
 	"github.com/invokr-agent/invokr/tools/system/workspace"
 )
 
@@ -20,10 +21,21 @@ func operation(spec core.ToolSpec, call *core.ToolCall) approval.Request {
 	var args map[string]json.RawMessage
 	_ = json.Unmarshal(call.Arguments, &args)
 	subject := strings.TrimSpace(string(call.Arguments))
-	// A read carries every file in paths, so a deny grant has to see them all;
-	// matching only the first would let a batched call slip past it (#577).
+	// A read carries every file its arguments name, so a deny grant has to see
+	// them all; matching only the first would let a batched call slip past it
+	// (#577). read is decoded by read's own decoder, so no call shape hides a
+	// file from approval.
 	var paths []string
-	if json.Unmarshal(args["paths"], &paths) == nil && len(paths) > 0 {
+	if spec.Name == "read" {
+		var decodeErr error
+		paths, decodeErr = read_file.ReadPaths(call)
+		if decodeErr != nil {
+			paths = nil // a call read refuses opens nothing; the subject stays the raw arguments
+		}
+	} else if json.Unmarshal(args["paths"], &paths) != nil {
+		paths = nil
+	}
+	if len(paths) > 0 {
 		subject = paths[0]
 	}
 	for _, key := range []string{"command", "path", "url"} {
@@ -54,15 +66,14 @@ func (c *Caller) beginCall(ctx context.Context, entry nativeEntry, call *core.To
 		return ctx, func() {}, nil
 	}
 	req := operation(entry.spec, call)
-	if req.ReadOnly && entry.spec.Metadata.Capabilities.ReadsWorkspace {
-		wsp := workspace.NewWorkspacePolicy(c.app.App.Workspace).Unrestricted()
+	lsp := entry.spec.Metadata.Namespace == "lsp" // not read-only, for its server, but it takes the path of a file
+	if (req.ReadOnly || lsp) && entry.spec.Metadata.Capabilities.ReadsWorkspace {
 		// Resolve every path a batched read carries: replacing the list with
 		// the subject alone left a deny grant blind to path[1:] (#577).
-		if len(req.Paths) > 0 {
-			req.Paths = resolveEach(wsp, req.Paths)
-		} else if path, err := wsp.Resolve(req.Subject); err == nil {
-			req.Paths = []string{wsp.DisplayPath(path)}
+		if len(req.Paths) == 0 {
+			req.Paths = []string{req.Subject}
 		}
+		req.Paths = ruleNames(workspace.NewWorkspacePolicy(c.app.App.Workspace), req.Paths)
 	}
 	ctx, done := c.app.Policy.Begin(ctx, req, c.app.Approver)
 	if approval.ModeFromContext(ctx) == approval.Plan && !planEligible(entry.spec) {
@@ -75,13 +86,21 @@ func (c *Caller) beginCall(ctx context.Context, entry nativeEntry, call *core.To
 	return ctx, done, nil
 }
 
-// resolveEach maps paths through the workspace policy, keeping any that do not
-// resolve as written so a deny grant still matches on the raw argument.
-func resolveEach(wsp workspace.Policy, paths []string) []string {
-	return core.MapSlice(paths, func(p string) string {
-		if abs, err := wsp.Resolve(p); err == nil {
-			return wsp.DisplayPath(abs)
+// ruleNames lists the names a denial may use for the files at paths. read opens
+// them with two policies: the restricted one maps an absolute path that does not
+// exist onto the workspace root. A path neither resolves stays as written.
+func ruleNames(wsp workspace.Policy, paths []string) []string {
+	var names []string
+	for _, p := range paths {
+		found := false
+		for _, policy := range []workspace.Policy{wsp, wsp.Unrestricted()} {
+			if abs, err := policy.Resolve(p); err == nil {
+				names, found = append(names, policy.RuleNames(p, abs)...), true
+			}
 		}
-		return p
-	})
+		if !found {
+			names = append(names, p)
+		}
+	}
+	return core.DedupPreserveOrder(names)
 }

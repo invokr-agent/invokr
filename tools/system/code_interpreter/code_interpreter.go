@@ -126,7 +126,7 @@ func RegisterCodeInterpreterTool(registrar core.NativeRegistrar, deps core.Calle
 				first, _, _ := strings.Cut(strings.TrimSpace(p.args.Code), "\n")
 				req.Summary = "Run Python: " + first
 				req.Details = "Code:\n" + p.args.Code + "\n\n" + req.Details
-				req.Paths = core.MapSlice(p.outputs, func(out resolvedOutput) string { return wsp.DisplayPath(out.AbsPath) })
+				req.Paths = slices.Concat(core.MapSlice(p.outputs, func(out resolvedOutput) []string { return wsp.RuleNames(out.Requested, out.AbsPath) })...)
 				req.Confined = p.cfg.Backend == constants.CodeInterpreterBackendContainer || sandbox.Available()
 				req.Network, req.NetworkPreapproved = p.cfg.ContainerNetwork, p.networkPreapproved
 				req.Writes = slices.ContainsFunc(p.outputs, func(out resolvedOutput) bool {
@@ -683,6 +683,9 @@ func BuildContainerArgv(p prepared) ([]string, error) {
 	// the primary root as cwd, matching the process backend.
 	for _, root := range p.roots {
 		argv = append(argv, "-v", root+":"+root+":ro")
+		for _, rel := range config.SecretsBelow(root) {
+			argv = append(argv, "-v", "/dev/null:"+filepath.Join(root, rel)+":ro")
+		}
 	}
 	workDir := "/work"
 	if len(p.roots) > 0 {

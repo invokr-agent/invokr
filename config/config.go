@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -88,10 +89,14 @@ func (c LSPConfig) withEnv() LSPConfig {
 }
 
 type UIConfig struct {
+	// Theme names a shipped theme or a file in ~/.invokr/themes; empty is the
+	// default look. Colors changes single colors of that theme.
+	Theme  string            `json:"theme,omitempty" env:"INVOKR_THEME"`
+	Colors map[string]string `json:"colors,omitempty"`
 	// SyntaxTheme names the chroma stylesheet fenced code is highlighted with.
-	// Empty picks one to match the terminal background. The names are chroma's
-	// own; markdown.SyntaxThemes lists them, and an unknown one falls back to
-	// the default rather than failing.
+	// Empty picks one to match the theme. The names are chroma's own;
+	// markdown.SyntaxThemes lists them, and an unknown one falls back to the
+	// default rather than failing.
 	SyntaxTheme string `json:"syntax_theme,omitempty" env:"INVOKR_SYNTAX_THEME"`
 	// Notify is the TUI attention-signal mode: "off" (default), "bell", or
 	// "desktop" (bell + OSC 9 notification + window-title marker). The /notify
@@ -118,7 +123,7 @@ type RelayConfig struct {
 
 type ProviderConfig struct {
 	BaseURL             string        `json:"base_url,omitempty" env:"INVOKR_BASE_URL"`
-	APIKey              string        `json:"api_key,omitempty" env:"OPENAI_API_KEY,INVOKR_PROVIDER_API_KEY"`
+	APIKey              string        `json:"api_key,omitempty" env:"INVOKR_PROVIDER_API_KEY"`
 	Model               string        `json:"model,omitempty" env:"INVOKR_MODEL"`
 	ContextWindowTokens int           `json:"context_window_tokens,omitempty" env:"INVOKR_CONTEXT_WINDOW_TOKENS"`
 	HTTPTimeout         time.Duration `json:"http_timeout,omitempty" env:"INVOKR_PROVIDER_HTTP_TIMEOUT"`
@@ -137,6 +142,42 @@ type ProviderConfig struct {
 	// openai-compatible provider, which is the local llama.cpp setup.
 	Router RouterConfig `json:"router,omitempty"`
 }
+
+// The credential to put in a request's Authorization header. INVOKR_PROVIDER_API_KEY
+// and provider.api_key name invokr's own server and follow its configured address;
+// OPENAI_API_KEY belongs to OpenAI alone and reaches only OpenAI's host, so a key the
+// user exports for another program never rides to whatever server is configured.
+func (c ProviderConfig) APIKeyFor(address string) string {
+	return cmp.Or(Env("INVOKR_PROVIDER_API_KEY"), openaiKeyFor(address), c.APIKey)
+}
+
+// openaiKeyFor returns OPENAI_API_KEY only for a request aimed at OpenAI.
+func openaiKeyFor(address string) string {
+	if !isOpenAI(address) {
+		return ""
+	}
+	return Env("OPENAI_API_KEY")
+}
+
+// OpenAIKeyUnused reports that OPENAI_API_KEY is the only key in the environment
+// and stays unused because address is not OpenAI's.
+func OpenAIKeyUnused(address string) bool {
+	return Env("OPENAI_API_KEY") != "" && Env("INVOKR_PROVIDER_API_KEY") == "" && !isOpenAI(address)
+}
+
+// isOpenAI reports an https address at api.openai.com or one of its regional
+// hosts, such as eu.api.openai.com. The host is compared after parsing, so
+// api.openai.com.example and plain http do not qualify.
+func isOpenAI(address string) bool {
+	parsed, err := url.Parse(strings.TrimSpace(address))
+	if err != nil || parsed.Scheme != "https" {
+		return false
+	}
+	host := strings.ToLower(parsed.Hostname())
+	return host == openaiAPIHost || strings.HasSuffix(host, "."+openaiAPIHost)
+}
+
+const openaiAPIHost = "api.openai.com"
 
 // RouterConfig is a table of provider definitions plus the named profiles that
 // select one, so switching providers is a config edit rather than a rebuild.
@@ -326,10 +367,11 @@ type MemoryConfig struct {
 	Zerfoo     ZerfooMemoryConfig `json:"zerfoo,omitempty"`
 	RecallGate RecallGateConfig   `json:"recall_gate,omitempty"`
 	Forgetting ForgettingConfig   `json:"forgetting,omitempty"`
-	// DisableSessionTitles turns off the one short model call made at shutdown
-	// to label a session for the --resume picker. Zero value keeps titles on;
-	// set it when that per-run cost is unwanted (or to keep a scripted provider
-	// from seeing the extra call).
+	// DisableSessionTitles turns off the label a session gets after its first
+	// turn. It takes one short background model call, except on a local
+	// provider, where the first user line is the title. Zero value keeps titles
+	// on; set it when that cost is unwanted (or to keep a scripted provider from
+	// seeing the extra call).
 	DisableSessionTitles bool `json:"disable_session_titles,omitempty" env:"INVOKR_MEMORY_DISABLE_SESSION_TITLES"`
 }
 
@@ -798,8 +840,10 @@ func (c AgentConfig) withDefaults() AgentConfig {
 	c.TurnExtension = cmp.Or(c.TurnExtension, constants.DefaultTurnExtension)
 	c.ToolQuotas = withDefaultQuotas(c.ToolQuotas)
 	c.MaxRequestTokens = cmp.Or(c.MaxRequestTokens, constants.DefaultAgentMaxRequestTokens)
-	c.ContextWarningPercent = cmp.Or(c.ContextWarningPercent, 95)
-	c.ContextCompactPercent = cmp.Or(c.ContextCompactPercent, 99)
+	// ContextWarningPercent and ContextCompactPercent stay 0 when unset: the
+	// agent then falls back to the reserve-based threshold that keeps room for
+	// one reply (constants.ContextCompactThreshold), instead of a fixed 99%
+	// that compacts only once the reply is already cut at the limit (#600).
 	c.ToolResultMaxTokens = cmp.Or(c.ToolResultMaxTokens, constants.ToolResultGateTokens)
 	c.ToolResultStrategy = cmp.Or(c.ToolResultStrategy, constants.ToolResultStrategySpill)
 	// read pages itself (offset/limit continuation markers); spilling its

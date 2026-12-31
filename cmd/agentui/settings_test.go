@@ -6,12 +6,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/invokr-agent/invokr/capability/approval"
 	"github.com/invokr-agent/invokr/config"
 	"github.com/invokr-agent/invokr/platform/setup"
+	"github.com/invokr-agent/invokr/support/fsutil"
 )
 
 func openSettingsModel(t *testing.T) *model {
@@ -68,6 +70,7 @@ func TestSettingsEveryTabShowsTabHint(t *testing.T) {
 
 func TestSettingsViewFieldCallsSetter(t *testing.T) {
 	m := openSettingsModel(t)
+	m.settings.forms[0].NextField() // past the theme list
 	m.Update(testKey(tea.KeyRight)) // mouse: on -> off
 	if m.mouseMode != mouseOff {
 		t.Fatalf("mouse mode = %v, want off", m.mouseMode)
@@ -174,5 +177,143 @@ func TestSettingsAutoTabTogglesNetwork(t *testing.T) {
 	}
 	if m.policy.Publishing() {
 		t.Fatal("network toggle changed publishing")
+	}
+}
+
+func TestSettingsSetupCompaction(t *testing.T) {
+	for _, tt := range []struct {
+		name, agent string
+		edit        func(*setupDraft)
+		auto        bool   // the switch as opened
+		percent     string // the percent as opened
+		want        int    // the percent in the file after saving
+		message     string
+	}{
+		{"no percent stays automatic", `{"max_turns":7}`, nil, true, "", 0, "setup saved"},
+		{"percent is kept", `{"context_compact_percent":85}`, nil, false, "85", 85, "setup saved"},
+		{"switch to automatic", `{"context_compact_percent":85}`, func(s *setupDraft) { s.compactAuto = true }, false, "85", 0, "setup saved"},
+		{"switch to fixed", `{"max_turns":7}`, func(s *setupDraft) { s.compactAuto, s.compactPercent = false, "90" }, true, "", 90, "setup saved"},
+		{"above the file's warning", `{"context_warning_percent":95,"context_compact_percent":99}`, func(s *setupDraft) { s.compactPercent = "85" }, false, "99", 85, "setup saved"},
+		{"lowest percent", `{"context_warning_percent":95,"context_compact_percent":99}`, func(s *setupDraft) { s.compactPercent = "1" }, false, "99", 1, "setup saved"},
+		{"file with the warning too high", `{"context_warning_percent":90,"context_compact_percent":85}`, nil, false, "85", 85, "setup saved"},
+		{"bad percent is refused", `{"context_compact_percent":85}`, func(s *setupDraft) { s.compactPercent = "100" }, false, "85", 85, "1 to 99"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("INVOKR_HOME", t.TempDir())
+			path := config.DefaultConfigPath()
+			if err := os.WriteFile(path, []byte(`{"agent":`+tt.agent+`}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			m := newTestModelWithHiddenLogs()
+			m.width, m.height = 120, 40
+			m.setupSettings()
+			draft := &m.settings.setup
+			if draft.compactAuto != tt.auto || draft.compactPercent != tt.percent {
+				t.Fatalf("opened with automatic %v, percent %q", draft.compactAuto, draft.compactPercent)
+			}
+			if tt.edit != nil {
+				tt.edit(draft)
+			}
+			draft.save = true
+			m.saveSettingsTab(setupTab)
+			cfg, _, err := fsutil.ReadJSON[config.AppConfig](path)
+			if err != nil || cfg.Agent.ContextCompactPercent != tt.want {
+				t.Fatalf("saved percent = %d (%v), want %d", cfg.Agent.ContextCompactPercent, err, tt.want)
+			}
+			if err := cfg.Validate(nil); err != nil {
+				t.Fatalf("saved a file that does not load: %v", err)
+			}
+			if got := ansi.Strip(m.View().Content); !strings.Contains(got, tt.message) {
+				t.Fatalf("no %q in:\n%s", tt.message, got)
+			}
+			data, _ := os.ReadFile(path)
+			if tt.want == 0 && strings.Contains(string(data), "context_compact_percent") {
+				t.Fatalf("automatic wrote a percent: %s", data)
+			}
+		})
+	}
+}
+
+func TestSettingsCompactPercentValidation(t *testing.T) {
+	for _, tt := range []struct {
+		draft setupDraft
+		ok    bool
+	}{
+		{setupDraft{compactAuto: true, compactPercent: "nonsense"}, true},
+		{setupDraft{compactPercent: "1"}, true},
+		{setupDraft{compactPercent: "99"}, true},
+		{setupDraft{compactPercent: ""}, false},
+		{setupDraft{compactPercent: "0"}, false},
+		{setupDraft{compactPercent: "100"}, false},
+		{setupDraft{compactPercent: "85.5"}, false},
+	} {
+		if _, err := tt.draft.compaction(); (err == nil) != tt.ok {
+			t.Errorf("%+v: error = %v, want ok %v", tt.draft, err, tt.ok)
+		}
+	}
+}
+
+// Every Setup field is in view when it has the focus, also on a short terminal.
+func TestSettingsSetupScrollsToSave(t *testing.T) {
+	m := openSettingsModel(t)
+	m.height = 24
+	m.settings.tab = setupTab
+	m.buildSettingsTab(setupTab)
+	for range 7 {
+		m.settings.forms[setupTab].NextField()
+	}
+	if got := ansi.Strip(m.View().Content); !strings.Contains(got, "Write config.json?") {
+		t.Fatalf("the Save field is out of view:\n%s", got)
+	}
+}
+
+// settle runs cmd and what follows from it, as the program loop does. A command
+// that waits (the cursor's blink) is left out.
+func settle(m *model, cmd tea.Cmd) {
+	if cmd == nil {
+		return
+	}
+	result := make(chan tea.Msg, 1)
+	go func() { result <- cmd() }()
+	select {
+	case msg := <-result:
+		if batch, ok := msg.(tea.BatchMsg); ok {
+			for _, c := range batch {
+				settle(m, c)
+			}
+		} else if msg != nil {
+			_, next := m.Update(msg)
+			settle(m, next)
+		}
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+// A refused percent says why next to the field, also on a short terminal.
+func TestSettingsCompactPercentShowsTheError(t *testing.T) {
+	m := openSettingsModel(t)
+	m.height = 24
+	m.settings.tab = setupTab
+	settle(m, m.buildSettingsTab(setupTab))
+	for range 3 {
+		settle(m, m.settings.forms[setupTab].NextField())
+	}
+	press := func(k tea.KeyPressMsg) string {
+		_, cmd := m.Update(k)
+		settle(m, cmd)
+		return ansi.Strip(m.View().Content)
+	}
+	const refusal = "enter a whole number from 1 to 99"
+	if got := ansi.Strip(m.View().Content); strings.Contains(got, refusal) {
+		t.Fatalf("automatic shows an error:\n%s", got)
+	}
+	press(testKey(tea.KeyRight)) // Automatic -> Fixed percent
+	press(testKey(tea.KeyEnter))
+	if got := press(testKey(tea.KeyEnter)); !strings.Contains(got, "Compact at %") || !strings.Contains(got, refusal) {
+		t.Fatalf("no reason in view for the empty percent:\n%s", got)
+	}
+	press(tea.KeyPressMsg{Code: '8', Text: "8"})
+	if got := press(tea.KeyPressMsg{Code: '5', Text: "5"}); strings.Contains(got, refusal) || !strings.Contains(got, "85") {
+		t.Fatalf("85 is still refused:\n%s", got)
 	}
 }

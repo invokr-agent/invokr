@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"github.com/invokr-agent/invokr/capability/approval"
 	"github.com/invokr-agent/invokr/capability/sessionstore"
 	"github.com/invokr-agent/invokr/cmd/execwire"
@@ -20,6 +21,7 @@ import (
 type execFakeSession struct {
 	id          string
 	message     string
+	stopReason  string
 	seen        string
 	failures    []turn.ToolOutcome
 	callCount   int
@@ -56,7 +58,7 @@ func (s *execFakeSession) ResumeTranscript(transcript []turn.TranscriptMessage) 
 
 func (s *execFakeSession) Send(_ context.Context, message string) (turn.AgentResponse, error) {
 	s.seen = message
-	return turn.AgentResponse{Message: s.message, Model: s.model, ServedModel: s.servedModel, ToolFailures: s.failures, ToolCallCount: s.callCount, Usage: s.usage}, nil
+	return turn.AgentResponse{Message: s.message, StopReason: s.stopReason, Model: s.model, ServedModel: s.servedModel, ToolFailures: s.failures, ToolCallCount: s.callCount, Usage: s.usage}, nil
 }
 
 // The ledger must name the model the run actually used, not whatever config
@@ -466,6 +468,51 @@ func TestRunExecResumeContinuesSameSessionWithoutPreamble(t *testing.T) {
 	for _, msg := range messages {
 		if strings.Contains(msg.Text, "Previous session transcript") {
 			t.Fatalf("transcript stored a resume preamble: %q", msg.Text)
+		}
+	}
+}
+
+// The exit code a script reads: a run that stopped at a budget printed its
+// text and still has to say it is not done.
+func TestRunExecPromptExitCodes(t *testing.T) {
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		label      string
+		stopReason string
+		refused    bool
+		wantReason string
+		wantCode   int
+	}{
+		{label: "finished", wantCode: 0},
+		{label: "cut off", stopReason: "step_limit", wantReason: "step_limit", wantCode: 3},
+		// A refused call is the harder fact, so it keeps the code it has today.
+		{label: "cut off with a refused call", stopReason: "step_limit", refused: true, wantCode: 1},
+	} {
+		denied := []turn.ToolOutcome{}
+		if tc.refused {
+			denied = []turn.ToolOutcome{{Tool: "shell", Kind: turn.OutcomeKindDenied, Detail: "no terminal"}}
+		}
+		session := &execFakeSession{id: "s1", message: "the text that exists", stopReason: tc.stopReason, failures: denied}
+		services := runtime.Services{App: config.AppConfig{Memory: config.MemoryConfig{Dir: dir}}.WithDefaults(), Events: events.NewOrderedDispatcher(nil), Approvals: approval.NewBroker(), Session: session}
+		var out, errOut bytes.Buffer
+		err := runExecPrompt(context.Background(), services, &out, &errOut, "hello", execOptions{})
+		if strings.TrimSpace(out.String()) != "the text that exists" {
+			t.Fatalf("%s: stdout = %q, want the text printed first", tc.label, out.String())
+		}
+		var unfinished *turn.RunUnfinished
+		switch tc.wantCode {
+		case 0:
+			if err != nil {
+				t.Fatalf("%s: error = %v, want a finished run", tc.label, err)
+			}
+		case 3:
+			if !errors.As(err, &unfinished) || unfinished.Reason != tc.wantReason {
+				t.Fatalf("%s: error = %v, want run not finished: %s", tc.label, err, tc.wantReason)
+			}
+		default:
+			if errors.As(err, &unfinished) || !strings.Contains(err.Error(), "refused") {
+				t.Fatalf("%s: error = %v, want the refused-call error", tc.label, err)
+			}
 		}
 	}
 }

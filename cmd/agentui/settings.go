@@ -5,6 +5,7 @@ import (
 	"errors"
 	"image/color"
 	"slices"
+	"strconv"
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
@@ -31,6 +32,7 @@ const (
 	setupTab        = 4
 	modelOptionsTab = 5
 	currentProfile  = "(current)"
+	themeField      = "theme"
 )
 
 var reasoningLevels = []string{"default", "none", "minimal", "low", "medium", "high", "xhigh", "max"}
@@ -46,6 +48,28 @@ type settingField struct {
 type setupDraft struct {
 	baseURL, model                        string
 	memory, outside, save, resetTemplates bool
+	compactAuto                           bool
+	compactPercent                        string
+	fileCompact                           int // the file's percent, 0 when not set
+}
+
+// compaction is the percent to store, 0 for automatic.
+func (s *setupDraft) compaction() (int, error) {
+	if s.compactAuto {
+		return 0, nil
+	}
+	percent, err := strconv.Atoi(s.compactPercent)
+	if err != nil || percent < 1 || percent > 99 {
+		return 0, errors.New("compact at %: enter a whole number from 1 to 99")
+	}
+	return percent, nil
+}
+
+func (s *setupDraft) compactionHelp() string {
+	if _, err := s.compaction(); err != nil {
+		return err.Error()
+	}
+	return "Used only with Fixed percent. 1 to 99."
 }
 
 type settingsPanel struct {
@@ -61,7 +85,7 @@ type settingsPanel struct {
 func runSettingsCommand(m *model, _ string, _ []string) tea.Cmd { return m.openSettings() }
 
 func settingsPlainText(turn.Session, []string) string {
-	return "the settings panel is TUI-only; use /usage, /mode, /publishing, /network, /model, /reasoning, /profile, /progress (Mouse, Notify and Syntax theme are TUI-only settings edits)"
+	return "the settings panel is TUI-only; use /usage, /mode, /publishing, /network, /model, /reasoning, /profile, /progress (Theme, Mouse, Notify and Syntax theme are TUI-only settings edits)"
 }
 
 func (m *model) openSettings() tea.Cmd {
@@ -77,8 +101,12 @@ func (m *model) openSettings() tea.Cmd {
 func (m *model) buildSettingsTab(tab int) tea.Cmd {
 	m.settings.fields[tab] = nil
 	build := [...]func(*model) []huh.Field{(*model).viewSettings, (*model).sessionSettings, (*model).autoSettings, (*model).profileSettings, (*model).setupSettings, (*model).modelOptionsSettings}[tab]
-	form := huh.NewForm(huh.NewGroup(build(m)...)).WithShowHelp(false).WithTheme(huh.ThemeFunc(huh.ThemeCharm)).WithWidth(max(20, m.settingsWidth()-4))
+	form := huh.NewForm(huh.NewGroup(build(m)...)).WithShowHelp(false).WithTheme(huh.ThemeFunc(settingsStyles)).WithWidth(max(20, m.settingsWidth()-4))
 	m.settings.forms[tab] = form
+	// The View and Setup forms are taller than a short terminal: scroll them.
+	if inside := m.height - 6; (tab == 0 || tab == setupTab) && lipgloss.Height(form.View()) > inside {
+		form.WithHeight(inside)
+	}
 	return form.Init()
 }
 
@@ -100,7 +128,12 @@ func (m *model) updateSettings(msg tea.Msg) tea.Cmd {
 		switch k.String() {
 		case "esc":
 			p.open = false
+			m.endPreview(false)
 			return nil
+		case "enter":
+			if p.tab == 0 {
+				m.endPreview(true)
+			}
 		case "ctrl+left", "ctrl+right":
 			step := map[bool]int{true: 1, false: len(settingsTitles) - 1}[k.String() == "ctrl+right"]
 			p.tab = (p.tab + step) % len(settingsTitles)
@@ -131,6 +164,8 @@ func (m *model) updateSettings(msg tea.Msg) tea.Cmd {
 
 func (m *model) saveSettingsTab(tab int) {
 	switch tab {
+	case 0:
+		m.endPreview(false) // the form starts over on the saved theme
 	case setupTab:
 		if m.settings.setup.save || m.settings.setup.resetTemplates {
 			m.saveSetup()
@@ -154,8 +189,17 @@ func (m *model) saveSetup() {
 	if !s.save {
 		return
 	}
+	percent, err := s.compaction()
+	if err != nil {
+		m.commandMessage("settings: " + err.Error())
+		return
+	}
 	reads := map[bool]string{false: config.ReadsWorkspace, true: config.ReadsAsk}[s.outside]
-	if err := errors.Join(config.SetSetupFields(path, s.baseURL, s.model, s.memory), config.SetWorkspaceReads(path, reads)); err != nil {
+	err = errors.Join(config.SetSetupFields(path, s.baseURL, s.model, s.memory), config.SetWorkspaceReads(path, reads))
+	if percent != 0 || s.fileCompact != 0 {
+		err = errors.Join(err, config.SetContextCompactPercent(path, percent))
+	}
+	if err != nil {
 		m.commandMessage("settings: " + err.Error())
 		return
 	}
@@ -178,7 +222,9 @@ func argSetter(set func(*model, []string)) func(*model, string) {
 
 func (m *model) viewSettings() []huh.Field {
 	hints := map[bool]string{false: "show", true: "hide"}[m.hideHints]
+	themes := m.choice(0, "Theme", savedTheme(), ui.ThemeNames(themesDir()), (*model).showTheme).(*huh.Select[string])
 	return []huh.Field{
+		themes.Inline(false).Height(8).Description("↑/↓ preview · enter keep · esc go back").Key(themeField),
 		m.choice(0, "Mouse", m.mouseMode.String(), mouseModeNames, argSetter((*model).setMouseMode)),
 		m.choice(0, "Notify", m.notify.mode.String(), notifyModeNames, argSetter((*model).setNotifyMode)),
 		m.choice(0, "Tool progress", m.chatLog.toolProgress.String(), progressModeNames, argSetter((*model).setProgress)),
@@ -234,11 +280,21 @@ func (m *model) setupSettings() []huh.Field {
 	// env on top, and Save would then write a temporary override to disk.
 	cfg, _, _ := fsutil.ReadJSON[config.AppConfig](config.DefaultConfigPath())
 	s := &m.settings.setup
-	*s = setupDraft{baseURL: cfg.Provider.BaseURL, model: cfg.Provider.Model, memory: cfg.Memory.Zerfoo.Enabled, outside: cfg.Workspace.Reads == config.ReadsAsk}
+	*s = setupDraft{baseURL: cfg.Provider.BaseURL, model: cfg.Provider.Model, memory: cfg.Memory.Zerfoo.Enabled, outside: cfg.Workspace.Reads == config.ReadsAsk,
+		compactAuto: cfg.Agent.ContextCompactPercent == 0, fileCompact: cfg.Agent.ContextCompactPercent}
+	if !s.compactAuto {
+		s.compactPercent = strconv.Itoa(s.fileCompact)
+	}
 	return []huh.Field{
 		huh.NewInput().Title("Provider URL").Value(&s.baseURL),
 		huh.NewInput().Title("Default model").Value(&s.model),
 		huh.NewConfirm().Title("Memory (zerfoo)").Value(&s.memory),
+		huh.NewConfirm().Title("Compact automatically").Description("Leaves room for one reply before the context is full.").Affirmative("Automatic").Negative("Fixed percent").Value(&s.compactAuto),
+		// A short terminal cuts the form's own error line off, so the description has it.
+		huh.NewInput().Title("Compact at %").Description(s.compactionHelp()).DescriptionFunc(s.compactionHelp, []any{&s.compactAuto, &s.compactPercent}).Value(&s.compactPercent).Validate(func(string) error {
+			_, err := s.compaction()
+			return err
+		}),
 		huh.NewConfirm().Title("Reads outside workspace").Description("Ask before each read beyond the workspace (workspace.reads).").Affirmative("Ask").Negative("Refuse").Value(&s.outside),
 		huh.NewNote().Title("Home").Description(config.InvokrHomeDir() + "\nApplies after restart; an active router profile's provider/model win at runtime."),
 		huh.NewConfirm().Title("Reset JSON profiles?").Description("Replace shipped JSON profiles in profiles.").Affirmative("Reset").Negative("Keep").Value(&s.resetTemplates),

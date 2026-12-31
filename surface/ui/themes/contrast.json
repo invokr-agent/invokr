@@ -1,0 +1,24 @@
+{
+  "syntax": "github-dark",
+  "colors": {
+    "background": "#010409",
+    "text": "#ffffff",
+    "thinking": "#b7bdc8",
+    "muted": "#b7bdc8",
+    "border": "#b7bdc8",
+    "brand": "#74b9ff",
+    "accent": "#d3abff",
+    "ok": "#addcff",
+    "warn": "#f0e442",
+    "error": "#fe9a2d",
+    "notice": "#24d6c4",
+    "chip": "#1b1d20",
+    "selection": "#121820",
+    "diff_add": "#13263a",
+    "diff_del": "#321f0f",
+    "gradient_1": "#d3abff",
+    "gradient_2": "#bbb0ff",
+    "gradient_3": "#96b6ff",
+    "gradient_4": "#74b9ff"
+  }
+}

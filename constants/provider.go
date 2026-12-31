@@ -36,6 +36,9 @@ const (
 	// file the model can page with read_file). Aggressive on purpose — spilled
 	// content is recoverable, unlike the hard cap above.
 	ToolResultGateTokens = 4_000
+	// ToolResultMinTokens is the smallest budget config accepts: below it, read
+	// has no room for the lines that say how to continue.
+	ToolResultMinTokens = 256
 	// ToolResultStrategySpill names the head+tail-preview-plus-spill-file
 	// oversize strategy, the default.
 	ToolResultStrategySpill = "spill"

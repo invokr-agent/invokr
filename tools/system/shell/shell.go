@@ -215,6 +215,28 @@ func shellDescription(allowedList []string, root string, yolo bool) string {
 	return desc
 }
 
+// CallMayChange answers whether one shell call could change something: it is
+// not provably read-only by these rules — a write, a network line, a command
+// outside the configured allowlist, or a line the policy cannot read. Agent
+// sessions use it to choose the order of one reply's tool calls; it reuses
+// classifyLine so the rule table and the allowlist stay single.
+func CallMayChange(cfg config.ShellConfig, wsp workspace.Policy, call *core.ToolCall) bool {
+	args, err := core.DecodeOptionalToolArgs[shellArgs](call)
+	if err != nil {
+		return true
+	}
+	line := commandLine(args)
+	if line == "" {
+		return true
+	}
+	list := core.NormalizeStrings(cfg.AllowedCommands, false)
+	pol, err := classifyLine(line, core.StringSet(list), list, wsp, "", cfg.AllowAnyCommand)
+	if err != nil {
+		return true
+	}
+	return pol.tier != shellTierReadonly
+}
+
 func prepareShellCommand(call *core.ToolCall, cfg config.ShellConfig, workspace workspace.Policy, allowed map[string]struct{}, allowedList []string, unrestricted ...bool) (preparedShellCommand, error) {
 	args, err := core.DecodeOptionalToolArgs[shellArgs](call)
 	if err != nil {
@@ -371,6 +393,9 @@ func runLine(dispatcher events.Dispatcher, ctx context.Context, plan preparedShe
 		res.Truncated = true
 		hint = `shell exited but a background process kept output pipes open; capture stopped and output may be incomplete. Use the tmux tool for long-running commands: {"action":"open","command":"<your command>"}`
 	}
+	if res.ExitCode != 0 {
+		hint = strutil.FirstNonEmpty(hint, SigningHint(res.Stderr))
+	}
 	if res.TimedOut {
 		hint = timeoutHint(plan.timeoutMS)
 	}
@@ -482,6 +507,12 @@ func classifyGitCommand(args []string, rule commandRule) shellTier {
 		return tier
 	}
 	if subcommand != "branch" && subcommand != "stash" {
+		// ls-files is read-only only while every option it got is one of
+		// the listing filters; an option outside that list can name a pattern
+		// file to read or a path to act on, so it stays on the tier that asks.
+		if subcommand == "ls-files" && !lsFilesOptionsAreKnown(argsAfterSubcommand(args, subcommand)) {
+			return shellTierWrite
+		}
 		return classifySubcommandTier(rule, subcommand)
 	}
 	subArgs := argsAfterSubcommand(args, subcommand)

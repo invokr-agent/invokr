@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/invokr-agent/invokr/capability/memory/summary"
 	"github.com/invokr-agent/invokr/clients"
@@ -62,8 +63,12 @@ const titleMaxTokens = 256
 // Title generates a one-line label for a transcript. It is plain text, not the
 // memory-extraction schema, so it stays separate from Summarize. The curator
 // reaches it by type assertion, keeping it off the memorySummarizer interface
-// that the zerfoo worker also satisfies.
+// that the zerfoo worker also satisfies. A local server gets no request: many
+// keep one prompt cache, and a title would evict the whole conversation from it.
 func (s chatSummarizer) Title(ctx context.Context, lines []string) (string, error) {
+	if p, ok := s.client.(interface{ Local() bool }); ok && p.Local() {
+		return firstUserLine(lines)
+	}
 	prompt, err := summary.RenderTitlePrompt(lines)
 	if err != nil {
 		return "", err
@@ -78,4 +83,14 @@ func (s chatSummarizer) Title(ctx context.Context, lines []string) (string, erro
 		return "", fmt.Errorf("titling produced an empty result")
 	}
 	return title, nil
+}
+
+func firstUserLine(lines []string) (string, error) {
+	for _, line := range lines {
+		if text, ok := strings.CutPrefix(line, "user: "); ok {
+			first, _, _ := strings.Cut(text, "\n")
+			return first, nil
+		}
+	}
+	return "", fmt.Errorf("no user message to title from")
 }

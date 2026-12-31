@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/invokr-agent/invokr/platform/version"
 	"io"
@@ -10,9 +11,11 @@ import (
 	"syscall"
 
 	"github.com/invokr-agent/invokr/capability/docker_sandbox"
+	"github.com/invokr-agent/invokr/clients"
 	"github.com/invokr-agent/invokr/cmd"
 	"github.com/invokr-agent/invokr/config"
 	"github.com/invokr-agent/invokr/platform/setup"
+	"github.com/invokr-agent/invokr/platform/turn"
 )
 
 func main() {
@@ -20,9 +23,19 @@ func main() {
 	defer stop()
 
 	if err := run(ctx); err != nil {
-		fmt.Fprintln(os.Stderr, "Error:", err)
-		os.Exit(1)
+		fmt.Fprintln(os.Stderr, "Error:", clients.DescribeError(err))
+		os.Exit(exitCode(err))
 	}
+}
+
+// exitCode separates a run that did not finish (a budget spent, or no answer)
+// from a hard failure: 3 for the former, 1 for the latter.
+func exitCode(err error) int {
+	var unfinished *turn.RunUnfinished
+	if errors.As(err, &unfinished) {
+		return 3
+	}
+	return 1
 }
 
 func run(ctx context.Context) (err error) {

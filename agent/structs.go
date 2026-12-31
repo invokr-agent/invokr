@@ -265,4 +265,8 @@ type completionOutput struct {
 	// of ending the thread. parseDetail carries the server's reason.
 	parseRecovered bool
 	parseDetail    string
+	// gaveUp marks the readable summary the run produced after the server refused
+	// every tool call: a real answer, so not syntheticFailure, but the run still
+	// ended on the provider rather than on the model's own reply.
+	gaveUp bool
 }

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/invokr-agent/invokr/constants"
 	"github.com/invokr-agent/invokr/platform/events"
+	"github.com/invokr-agent/invokr/tools/core"
 
 	inference "github.com/rivt-ai/go-inference-router"
 	"go.uber.org/zap"
@@ -101,12 +103,14 @@ func (b *contextBudget) Prepare(ctx context.Context, sessionID string, messages 
 // "context could not be reduced".
 func (b *contextBudget) compact(ctx context.Context, sessionID string, messages []inference.Message, plan retentionPlan, state contextWindowState, windowSize, percent int64) ([]inference.Message, contextWindowState) {
 	events.Notice(ctx, b.events, sessionID, b.parentSessionID, "context compaction in progress")
+	original := messages
 	target := elisionBudget(messages, state, windowSize, max(1, min(b.warningThreshold(), b.compactThreshold())-15))
 	var elided bool
 	// A prefetched summary for this segment needs no summarizer call, so the
 	// over-window transcript can go straight to it; eliding first would change
 	// the segment and throw the prefetched work away.
-	if percent >= 100 && !b.summaryPrefetched(ctx, messages, plan) {
+	// A cancel while waiting for it is not a missing summary.
+	if percent >= 100 && !b.summaryPrefetched(ctx, messages, plan) && !errors.Is(ctx.Err(), context.Canceled) {
 		messages, plan, elided = b.elideFirst(ctx, sessionID, messages, plan, state, windowSize)
 		// Elision alone can leave nothing to summarize; that is a completed
 		// compaction, not a summarizer failure.
@@ -119,6 +123,10 @@ func (b *contextBudget) compact(ctx context.Context, sessionID string, messages 
 	if err == nil {
 		events.Notice(ctx, b.events, sessionID, b.parentSessionID, "context compaction complete")
 		return b.afterCompaction(compacted, state, windowSize, true, target)
+	}
+	// Stopped by the user, not failed: eliding would lose history for nothing.
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return original, state
 	}
 	b.logger.Warn("context summarization failed; eliding old tool output", zap.Error(err))
 	before := estimatedMessageTokens(messages)
@@ -174,8 +182,9 @@ func (b *contextBudget) elideFirst(ctx context.Context, sessionID string, messag
 	return reduced, b.plan(reduced, state.tokenEstimateScale, false), true
 }
 
+// warningThreshold is always below compactThreshold, whichever of the two is set.
 func (b *contextBudget) warningThreshold() int {
-	return cmp.Or(b.warningPercent, constants.ContextWarningPercent)
+	return min(cmp.Or(b.warningPercent, constants.ContextWarningPercent), b.compactThreshold()-1)
 }
 
 // compactThreshold is the configured percent, or else the window less an
@@ -334,7 +343,7 @@ func summaryFiles(segment []inference.Message, writes func(string) bool) string 
 			files["read"] = append(files["read"], readPaths(call)...)
 			if writes != nil && writes(call.Name) {
 				var args struct{ Path string }
-				_ = json.Unmarshal([]byte(call.Arguments), &args)
+				_ = json.Unmarshal(core.InnerArguments(call.Name, []byte(call.Arguments)), &args)
 				if args.Path != "" {
 					files["modified"] = append(files["modified"], args.Path)
 				}

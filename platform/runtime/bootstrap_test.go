@@ -355,6 +355,24 @@ func TestNewProviderModelFlagBeatsProfilePin(t *testing.T) {
 	}
 }
 
+func TestValidateToolNamesRefusesAToolThatIsNotThere(t *testing.T) {
+	app := config.AppConfig{}
+	app.MCP.Servers = map[string]config.MCPServerConfig{"fixture": {Command: "true"}}
+	live := []string{"shell", "read", "file_search"}
+	if err := ValidateToolNames([]string{"shell", "minimal", "none", "mcp_fixture_fetch"}, live, app); err != nil {
+		t.Fatalf("valid --tools refused: %v", err)
+	}
+	err := ValidateToolNames([]string{"shell", "raed"}, live, app)
+	if err == nil || !strings.Contains(err.Error(), "raed") || !strings.Contains(err.Error(), "file_search") {
+		t.Fatalf("--tools raed error = %v, want the bad name and the tool list", err)
+	}
+	// Only names the command line gave are checked; a config or environment
+	// list may name a tool installed on another machine.
+	if err := ValidateToolNames(nil, nil, app); err != nil {
+		t.Fatalf("unchecked list refused: %v", err)
+	}
+}
+
 func TestBootstrapFailsWithoutAnyModel(t *testing.T) {
 	srv := modelsServer(nil)
 	defer srv.Close()

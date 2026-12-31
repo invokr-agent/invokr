@@ -377,7 +377,7 @@ func TestAlwaysAllowGrantsTheSubjectThenApproves(t *testing.T) {
 	waitForQueueLen(t, m.approvalQueue, 1)
 	settlePanel(m)
 
-	m.updateKey(testTextKey("a")) //nolint:errcheck
+	pressAnswer(m, "a")
 	if decision := <-done; !decision.Approved {
 		t.Fatalf("always-allow did not approve the pending request: %+v", decision)
 	}
@@ -408,7 +408,7 @@ func TestAlwaysAllowRefusesARequestWithNoSubject(t *testing.T) {
 	waitForQueueLen(t, m.approvalQueue, 1)
 	settlePanel(m)
 
-	m.updateKey(testTextKey("a")) //nolint:errcheck
+	pressAnswer(m, "a")
 	// Nothing standing grants could match, so the request must stay pending
 	// rather than be approved under a grant that would never fire again.
 	if got := m.approvalQueue.Len(); got != 1 {
@@ -877,7 +877,7 @@ func TestRenderContextStatus(t *testing.T) {
 		{name: "overflow", used: 1100, style: ui.Invokr.Danger, count: "1.1k / 1k"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			status := renderContextStatus(turn.TokenUsage{Available: true, ContextWindowTokens: 1000, LatestPromptTokens: tc.used}, 80, 80)
+			status := renderContextStatus(turn.TokenUsage{Available: true, ContextWindowTokens: 1000, LatestPromptTokens: tc.used}, 80, 70, 80)
 			// The meter is drawn by tuikit.Meter, so assert on the visible cell
 			// count and on the label's style, not on the fill's escape codes.
 			if got := strings.Count(ansi.Strip(status), "█") + strings.Count(ansi.Strip(status), "░"); got != contextMeterWidth {
@@ -892,15 +892,15 @@ func TestRenderContextStatus(t *testing.T) {
 		})
 	}
 
-	unknown := ansi.Strip(renderContextStatus(turn.TokenUsage{Available: true, LatestPromptTokens: 100}, 80, 80))
+	unknown := ansi.Strip(renderContextStatus(turn.TokenUsage{Available: true, LatestPromptTokens: 100}, 80, 70, 80))
 	if unknown != "ctx 100" {
 		t.Fatalf("unknown window status = %q", unknown)
 	}
-	if got := renderContextStatus(turn.TokenUsage{}, 80, 80); got != "" {
+	if got := renderContextStatus(turn.TokenUsage{}, 80, 70, 80); got != "" {
 		t.Fatalf("unavailable usage rendered a status: %q", got)
 	}
 	// A pane too narrow for the meter keeps the numbers and drops the bar.
-	narrow := renderContextStatus(turn.TokenUsage{Available: true, ContextWindowTokens: 1000, LatestPromptTokens: 500}, 14, 80)
+	narrow := renderContextStatus(turn.TokenUsage{Available: true, ContextWindowTokens: 1000, LatestPromptTokens: 500}, 14, 70, 80)
 	if ansi.StringWidth(narrow) > 14 {
 		t.Fatalf("narrow status width = %d, want <= 14: %q", ansi.StringWidth(narrow), narrow)
 	}
@@ -953,16 +953,16 @@ func TestAssistantAnswerIsIndentedUnderItsTurn(t *testing.T) {
 
 func TestRenderThinkingShowsElapsedAndInterrupt(t *testing.T) {
 	idle := renderThinking("◐", time.Time{}, time.Time{}, 60)
-	if ansi.Strip(idle) != "◐ thinking" {
-		t.Fatalf("thinking without a start time = %q", ansi.Strip(idle))
+	if ansi.Strip(idle) != "◐ working" {
+		t.Fatalf("working without a start time = %q", ansi.Strip(idle))
 	}
-	if !strings.HasPrefix(idle, ui.Invokr.Info.Render("◐ thinking")) {
-		t.Fatalf("thinking is not in the running color: %q", idle)
+	if !strings.HasPrefix(idle, ui.Invokr.Info.Render("◐ working")) {
+		t.Fatalf("working is not in the running color: %q", idle)
 	}
 	started := time.Now().Add(-1800 * time.Millisecond)
 	live := ansi.Strip(renderThinking("◐", started, started, 60))
 	if !strings.Contains(live, "1.8s · esc to interrupt") {
-		t.Fatalf("thinking = %q, want live elapsed and the interrupt hint", live)
+		t.Fatalf("working = %q, want live elapsed and the interrupt hint", live)
 	}
 }
 
@@ -976,8 +976,8 @@ func TestRenderThinkingNamesASilentServer(t *testing.T) {
 		t.Fatalf("silent turn = %q", silent)
 	}
 	recent := ansi.Strip(renderThinking("◐", started, time.Now().Add(-2*time.Second), 80))
-	if !strings.Contains(recent, "◐ thinking") {
-		t.Fatalf("turn with recent output = %q, want plain thinking", recent)
+	if !strings.Contains(recent, "◐ working") {
+		t.Fatalf("turn with recent output = %q, want plain working", recent)
 	}
 }
 
@@ -1100,6 +1100,14 @@ func settlePanel(m *model) {
 	m.approvals.quietUntil = time.Time{}
 }
 
+// pressAnswer presses a key of the panel and lets answerHold pass.
+func pressAnswer(m *model, text string) {
+	m.updateKey(testTextKey(text)) //nolint:errcheck
+	if m.approvals.held != nil {
+		m.Update(m.approvals.held)
+	}
+}
+
 func TestModel_QueueRendersWhenItemsPresent(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -1153,7 +1161,7 @@ func TestModel_NarrowApprovalFlowShowsDetailsBeforeDecision(t *testing.T) {
 	}
 
 	settlePanel(m)
-	m.updateKey(testTextKey("n")) //nolint:errcheck
+	pressAnswer(m, "n")
 	if err := <-done; err == nil {
 		t.Fatal("approval succeeded after deny")
 	}
@@ -1176,7 +1184,7 @@ func TestModel_QueueApproveItem(t *testing.T) {
 	waitForQueueLen(t, m.approvalQueue, 1)
 	settlePanel(m)
 
-	m.updateKey(testTextKey("y")) //nolint:errcheck
+	pressAnswer(m, "y")
 	select {
 	case err := <-done:
 		if err != nil {
@@ -1204,7 +1212,7 @@ func TestModel_QueueDenyItem(t *testing.T) {
 	waitForQueueLen(t, m.approvalQueue, 1)
 	settlePanel(m)
 
-	m.updateKey(testTextKey("n")) //nolint:errcheck
+	pressAnswer(m, "n")
 	select {
 	case err := <-done:
 		var denied *approval.DeniedError
@@ -1232,7 +1240,7 @@ func TestModel_QueueApproveAll(t *testing.T) {
 	waitForQueueLen(t, m.approvalQueue, 3)
 	settlePanel(m)
 
-	m.updateKey(testTextKey("Y")) //nolint:errcheck
+	pressAnswer(m, "Y")
 	for i := 0; i < 3; i++ {
 		select {
 		case err := <-errs:
@@ -1261,7 +1269,7 @@ func TestModel_QueueDenyAll_via_D(t *testing.T) {
 	waitForQueueLen(t, m.approvalQueue, 2)
 	settlePanel(m)
 
-	m.updateKey(testTextKey("N")) //nolint:errcheck
+	pressAnswer(m, "N")
 	for i := 0; i < 2; i++ {
 		select {
 		case err := <-errs:
@@ -1783,7 +1791,7 @@ func TestModel_ApprovalOpenLocksTheInput(t *testing.T) {
 		t.Fatal("v must still expand the selected approval")
 	}
 	settlePanel(m)
-	m.updateKey(testTextKey("n")) //nolint:errcheck
+	pressAnswer(m, "n")
 	if err := <-done; err == nil {
 		t.Fatal("n should still deny the selected request")
 	}
@@ -1825,7 +1833,7 @@ func TestModel_ApprovalOpenIgnoresPaste(t *testing.T) {
 		t.Fatalf("paste while an approval is open: input = %q, want the locked note", got)
 	}
 	// The dialog still answers its own key once the pasted text is gone.
-	m.updateKey(testTextKey("n")) //nolint:errcheck
+	pressAnswer(m, "n")
 	if err := <-done; err == nil {
 		t.Fatal("n should still deny the selected request")
 	}
@@ -1883,7 +1891,7 @@ func TestModel_PendingApprovalDefersToChat(t *testing.T) {
 	if !strings.Contains(view, "Chat •") || strings.Contains(view, "APPROVAL") {
 		t.Fatalf("pending approval indicator/render = %q", view)
 	}
-	m.updateKey(testTextKey("y")) //nolint:errcheck
+	pressAnswer(m, "y")
 	if queue.Len() != 1 {
 		t.Fatal("hidden approval action should not be accepted")
 	}
@@ -1896,7 +1904,7 @@ func TestModel_PendingApprovalDefersToChat(t *testing.T) {
 		t.Fatal("pending approval should lock view switching in Chat")
 	}
 	settlePanel(m)
-	m.updateKey(testTextKey("y")) //nolint:errcheck
+	pressAnswer(m, "y")
 	if err := <-done; err != nil {
 		t.Fatalf("approve pending request: %v", err)
 	}
@@ -2107,7 +2115,7 @@ func TestAlwaysAllowRefusesAPipedSubject(t *testing.T) {
 }
 
 func TestElideSubjectBreaksAtPipelineBoundariesAndElides(t *testing.T) {
-	got := elideSubject("find . -type d | grep -v .git | sort | head", 60, 3)
+	got := elideSubject("find . -type d | grep -v .git | sort | head", 60, 3, "… (v for full)")
 	want := []string{"find . -type d |", "  grep -v .git |", "… (v for full)"}
 	if len(got) != len(want) {
 		t.Fatalf("elideSubject lines = %q, want %q", got, want)
@@ -2117,7 +2125,7 @@ func TestElideSubjectBreaksAtPipelineBoundariesAndElides(t *testing.T) {
 			t.Fatalf("elideSubject lines = %q, want %q", got, want)
 		}
 	}
-	if lines := elideSubject("git status", 60, 3); len(lines) != 1 || lines[0] != "git status" {
+	if lines := elideSubject("git status", 60, 3, "…"); len(lines) != 1 || lines[0] != "git status" {
 		t.Fatalf("elideSubject(short) = %q, want the command unchanged", lines)
 	}
 }

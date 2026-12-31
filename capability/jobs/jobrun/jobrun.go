@@ -15,12 +15,13 @@ import (
 
 // RunJob executes a scheduled job using a fresh runtime bootstrap. The run
 // itself (approval drain, send, status recording) is jobs.Run; this wrapper
-// only supplies the session.
-func RunJob(ctx context.Context, app config.AppConfig, store *jobs.Store, job jobs.Job, logger *zap.Logger, failOnToolError bool) error {
+// only supplies the session. The answer jobs.Run returns is passed through
+// for `invokr jobs run` to print.
+func RunJob(ctx context.Context, app config.AppConfig, store *jobs.Store, job jobs.Job, logger *zap.Logger, failOnToolError bool) (string, error) {
 	rt, err := runtime.Bootstrap(app, runtime.Options{})
 	if err != nil {
 		jobs.RecordStatus(store, job.ID, "error: bootstrap: "+err.Error(), logger)
-		return fmt.Errorf("jobs: bootstrap %s: %w", job.Name, err)
+		return "", fmt.Errorf("jobs: bootstrap %s: %w", job.Name, err)
 	}
 	// Teardown order is now stop-drain (inside jobs.Run) then rt.Cleanup(),
 	// the reverse of the previous single deferred block. Safe: runtime

@@ -34,9 +34,8 @@ func GitIdentityDir(homeDir string) string { return filepath.Join(homeDir, "gh")
 // with resolves against whichever home is in use.
 const GitIdentityKeyFileName = "git-identity.key"
 
-// GitIdentityKeyPath is the copied signing key: the only file under the home a
-// sandbox mounts. The home also carries the gh login and the stored identity,
-// so it is never mounted itself.
+// GitIdentityKeyPath is the copied signing key. For a sandboxed git line invokr
+// loads it into an ssh-agent and points git at the public key.
 func GitIdentityKeyPath(homeDir string) string { return filepath.Join(homeDir, GitIdentityKeyFileName) }
 
 // LoadGitIdentity reads the stored identity; no file means no identity, so an

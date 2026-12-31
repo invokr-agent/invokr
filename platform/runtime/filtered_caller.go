@@ -106,6 +106,20 @@ func (f *filteredCaller) ResolveToolCall(ctx context.Context, call *core.ToolCal
 	return target, nil
 }
 
+// ShellCallMayChange forwards the shell read-only classifier so a helper agent
+// orders only the replies that may change something. A caller that exposes no
+// classifier cannot prove the line read-only: answer true, the same fail-closed
+// default agent sessions use.
+func (f *filteredCaller) ShellCallMayChange(call *core.ToolCall) bool {
+	classifier, ok := f.inner.(interface {
+		ShellCallMayChange(*core.ToolCall) bool
+	})
+	if !ok {
+		return true
+	}
+	return classifier.ShellCallMayChange(call)
+}
+
 func (f *filteredCaller) ToolStateReminder(id string) string {
 	if manager, ok := f.inner.(interface{ ToolStateReminder(string) string }); ok {
 		return manager.ToolStateReminder(id)

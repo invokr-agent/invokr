@@ -12,23 +12,24 @@ import (
 	"github.com/invokr-agent/invokr/support/testutil/providertest"
 )
 
-// twoShellStep returns a single assistant response that issues two shell tool
-// calls at once. Each needs write approval, so both land in the batch approval
-// queue concurrently (the runner fans parallel calls out to one goroutine each).
-func twoShellStep() providertest.CompletionStep {
-	call := func(id, echo string) providertest.CompletionToolCall {
+// twoWebFetchStep returns a single assistant response that issues two web_fetch
+// tool calls at once. web_fetch only reads, so the reply keeps its calls in
+// parallel and both land in the batch approval queue concurrently; a call that
+// may change something would be run in order and would ask one after the other.
+func twoWebFetchStep(fixture *webFixture) providertest.CompletionStep {
+	call := func(id, path string) providertest.CompletionToolCall {
 		return providertest.CompletionToolCall{
 			ID:   id,
 			Type: "function",
 			Function: providertest.CompletionToolFunction{
-				Name:      "shell",
-				Arguments: map[string]any{"command": "sh", "args": []string{"-c", "echo " + echo}},
+				Name:      "web_fetch",
+				Arguments: map[string]any{"url": fixture.url(path)},
 			},
 		}
 	}
 	return providertest.CompletionStep{ToolCalls: []providertest.CompletionToolCall{
-		call("q-one", "queue-one"),
-		call("q-two", "queue-two"),
+		call("q-one", "/page.html"),
+		call("q-two", "/big.html"),
 	}}
 }
 
@@ -41,16 +42,21 @@ func TestApprovalQueueApproveAll(t *testing.T) {
 		t.Skip("BLOCKED: tmux not installed")
 	}
 	provider := providertest.NewScripted(t,
-		twoShellStep(),
+		twoWebFetchStep(newWebFixture(t)),
 		providertest.ReplyStep("both approved and done"),
 	)
 	defer provider.Close()
 	home := newHome(t, provider.URL())
-	rewriteConfig(t, &home, func(app *config.AppConfig) { app.Shell.AllowedCommands = []string{"sh"} })
+	// web_fetch is an optional tool: Core makes it directly callable, and the
+	// fixture server is loopback, which its SSRF guard would otherwise refuse.
+	rewriteConfig(t, &home, func(app *config.AppConfig) {
+		app.Tools.Core = []string{"web_fetch"}
+		app.WebSearch.AllowPrivateHosts = true
+	})
 	s := newTUITmux(t, home, provider.URL())
 
 	s.waitFor(regexp.MustCompile(`agent started`), 10*time.Second)
-	s.submit("run two commands")
+	s.submit("fetch two pages")
 	s.waitFor(queuePending, 5*time.Second)
 
 	s.decide("Y") // yes to all
@@ -68,16 +74,21 @@ func TestApprovalQueueDenyAll(t *testing.T) {
 		t.Skip("BLOCKED: tmux not installed")
 	}
 	provider := providertest.NewScripted(t,
-		twoShellStep(),
+		twoWebFetchStep(newWebFixture(t)),
 		providertest.ReplyStep("both denied and done"),
 	)
 	defer provider.Close()
 	home := newHome(t, provider.URL())
-	rewriteConfig(t, &home, func(app *config.AppConfig) { app.Shell.AllowedCommands = []string{"sh"} })
+	// web_fetch is an optional tool: Core makes it directly callable, and the
+	// fixture server is loopback, which its SSRF guard would otherwise refuse.
+	rewriteConfig(t, &home, func(app *config.AppConfig) {
+		app.Tools.Core = []string{"web_fetch"}
+		app.WebSearch.AllowPrivateHosts = true
+	})
 	s := newTUITmux(t, home, provider.URL())
 
 	s.waitFor(regexp.MustCompile(`agent started`), 10*time.Second)
-	s.submit("run two commands")
+	s.submit("fetch two pages")
 	s.waitFor(queuePending, 5*time.Second)
 
 	s.decide("N") // no to all

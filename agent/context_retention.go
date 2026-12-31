@@ -5,6 +5,9 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/invokr-agent/invokr/tools/core"
+	"github.com/invokr-agent/invokr/tools/system/read_file"
+
 	inference "github.com/rivt-ai/go-inference-router"
 )
 
@@ -199,22 +202,16 @@ func toolCallsByID(messages []inference.Message) map[string]inference.ToolCall {
 	return calls
 }
 
-// readPaths is the path argument(s) of a read call - the single path, or
-// every path of a batched paths call - or nil for any other call.
+// readPaths is the files a read call opens, or nil for any other call. It defers
+// to read's own decoder: a second parser would miss argument shapes read accepts,
+// and the compaction summary would drop files read actually opened (#577).
 func readPaths(call inference.ToolCall) []string {
 	if call.Name != readFileToolName {
 		return nil
 	}
-	var arguments struct {
-		Path  string   `json:"path"`
-		Paths []string `json:"paths"`
+	paths, err := read_file.ReadPaths(&core.ToolCall{Name: call.Name, Arguments: core.InnerArguments(call.Name, json.RawMessage(call.Arguments))})
+	if err != nil {
+		return nil
 	}
-	_ = json.Unmarshal([]byte(call.Arguments), &arguments)
-	if len(arguments.Paths) > 0 {
-		return arguments.Paths
-	}
-	if arguments.Path != "" {
-		return []string{arguments.Path}
-	}
-	return nil
+	return paths
 }

@@ -174,6 +174,10 @@ listed and revoked through `/grants`.
 - Denials persist, so they still apply after `--resume` and in `exec` and plain
   mode. `exec` without a matching rule keeps its default deny-all behavior.
 - Revoking a denial restores normal ask-mode prompting for that pattern.
+- A denial may name a file by its path within the workspace or by its absolute
+  path, also through a symlink the call names. A grant covers only the path the prompt shows.
+- `*` in a denial matches any text, also what a grant's `*` refuses. In a command
+  line it still does not extend a word: `git push*` leaves `git pushx` alone.
 - **A path-list subject is matched per path, with the quantifier set by the
   rule's direction.** `apply_patch` presents every path it touches as one
   space-separated subject. A grant applies only if it covers *every* path; a
@@ -234,8 +238,10 @@ Defaults:
 - **Tier classification** is declarative, one `commandRules` row per
   executable (`tools/system/shell/rules.go`), and can only narrow the
   fail-closed default: no rule means write tier, and within a rule anything
-  unnamed stays write. `git status|diff|show|log|rev-parse|branch --list|stash list`
-  are read-only; `git fetch|pull|clone` are network; `go version|list|vet|env`
+  unnamed stays write. `git status|diff|show|log|rev-parse|ls-files|branch --list|stash list`
+  are read-only (for `ls-files` only a fixed list of listing-filter options
+  keeps it there: any other option before `--` asks, including combined short
+  ones like `-mo` and abbreviations like `--exclude-f`); `git fetch|pull|clone` are network; `go version|list|vet|env`
   (without `-w`/`-u`) and `gofmt` without `-w` are read-only. Flag-only
   utilities stay read-only unless a flag or argument breaks the claim: write
   flags (`git log --output=…`), unlisted flags on allowlist-carrying rows
@@ -515,7 +521,8 @@ grants file state.
 ## Git push
 
 `git_write` with `op: push` is the only way the agent pushes. The shell sandbox
-mounts neither `~/.ssh` nor the ssh-agent socket, so a sandboxed shell
+mounts neither `~/.ssh` nor the user's ssh-agent socket (with a stored git
+identity, git gets a separate agent that only signs git objects), so a sandboxed shell
 `git push` is refused up front with a pointer to `git_write`. The push runs
 host git, outside the sandbox, so the user's keys, agent, `known_hosts` and
 credential helpers work without ever entering the model's shell. It only ever

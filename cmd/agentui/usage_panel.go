@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/invokr-agent/invokr/constants"
 	"github.com/invokr-agent/invokr/platform/turn"
 	"github.com/invokr-agent/invokr/surface/ui"
 
@@ -72,6 +71,7 @@ type usagePanel struct {
 	Expanded       bool
 	Open           bool
 	Usage          turn.TokenUsage
+	WarningPercent int
 	CompactPercent int
 }
 
@@ -406,7 +406,7 @@ func usageLargest(groups []usageGroup) (largest int64, at int) {
 // the totals, the two groups with their rows, the free row and the reasoning
 // lines. selected -1 marks no row, which leaves every bar in full colour.
 func usagePanelLines(usage turn.TokenUsage, breakdown turn.ContextBreakdown, groups []usageGroup,
-	selected int, expanded bool, compactPercent int) []string {
+	selected int, expanded bool, warningPercent, compactPercent int) []string {
 	window := usage.ContextWindowTokens
 	var used int64
 	for _, group := range groups {
@@ -422,8 +422,8 @@ func usagePanelLines(usage turn.TokenUsage, breakdown turn.ContextBreakdown, gro
 	}
 	lines = append(lines, usageBarLine(groups, usageBarCells(groups, window), selectedGroup))
 	lines = append(lines, usageTotalsLine(used, window, compactPercent))
-	if window > 0 && float64(used)/float64(window)*100 > float64(constants.ContextWarningPercent) {
-		lines = append(lines, ui.Invokr.Warn.Render("warning at "+fmt.Sprintf("%d%%", constants.ContextWarningPercent)))
+	if window > 0 && float64(used)/float64(window)*100 > float64(warningPercent) {
+		lines = append(lines, ui.Invokr.Warn.Render("warning at "+fmt.Sprintf("%d%%", warningPercent)))
 	}
 	lines = append(lines, "")
 	largest, _ := usageLargest(groups)
@@ -435,8 +435,8 @@ func usagePanelLines(usage turn.TokenUsage, breakdown turn.ContextBreakdown, gro
 // usagePlainText is plain-mode /usage: the panel's rows with no row selected,
 // stripped of colour, without the key hint, plus the /compact estimate.
 func usagePlainText(usage turn.TokenUsage, breakdown turn.ContextBreakdown, groups []usageGroup,
-	reclaimable int64, compactPercent int) string {
-	lines := usagePanelLines(usage, breakdown, groups, -1, false, compactPercent)
+	reclaimable int64, warningPercent, compactPercent int) string {
+	lines := usagePanelLines(usage, breakdown, groups, -1, false, warningPercent, compactPercent)
 	for index, line := range lines {
 		lines[index] = strings.TrimRight(ansi.Strip(line), " ")
 	}
@@ -446,18 +446,18 @@ func usagePlainText(usage turn.TokenUsage, breakdown turn.ContextBreakdown, grou
 	return strings.Join(lines, "\n")
 }
 
-func (m *model) openUsagePanel(usage turn.TokenUsage, breakdown turn.ContextBreakdown, compactPercent int) {
+func (m *model) openUsagePanel(usage turn.TokenUsage, breakdown turn.ContextBreakdown, warningPercent, compactPercent int) {
 	groups := usageGroups(breakdown)
 	_, start := usageLargest(groups)
 	m.usagePanel = usagePanel{Groups: groups, Selected: start,
-		Usage: usage, Breakdown: breakdown, CompactPercent: compactPercent, Open: true}
+		Usage: usage, Breakdown: breakdown, WarningPercent: warningPercent, CompactPercent: compactPercent, Open: true}
 	m.renderUsagePanel()
 }
 
 // renderUsagePanel republishes the panel over the finished frame.
 func (m *model) renderUsagePanel() {
 	lines := usagePanelLines(m.usagePanel.Usage, m.usagePanel.Breakdown, m.usagePanel.Groups,
-		m.usagePanel.Selected, m.usagePanel.Expanded, m.usagePanel.CompactPercent)
+		m.usagePanel.Selected, m.usagePanel.Expanded, m.usagePanel.WarningPercent, m.usagePanel.CompactPercent)
 	lines = append(lines, "", ui.Invokr.Muted.Render(
 		usageHint(m.usagePanel.Groups, m.usagePanel.Selected, m.usagePanel.Expanded)))
 	m.overlay.Open("usage", strings.Join(lines, "\n"))

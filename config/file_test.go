@@ -2,8 +2,10 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -331,5 +333,37 @@ func TestWorkspaceReadsValidatedAndPatched(t *testing.T) {
 	data, _ := os.ReadFile(path)
 	if !strings.Contains(string(data), `"reads": "ask"`) || !strings.Contains(string(data), `"model": "m"`) {
 		t.Fatalf("config = %s", data)
+	}
+}
+
+func TestSetContextCompactPercent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	for _, tt := range []struct {
+		percent  int
+		in, want string
+	}{
+		{0, `{"agent":{"context_compact_percent":99,"max_turns":7},"tools":{"shell":true}}`, `{"agent":{"max_turns":7},"tools":{"shell":true}}`},
+		{85, `{"agent":{"max_turns":7},"tools":{"shell":true}}`, `{"agent":{"context_compact_percent":85,"max_turns":7},"tools":{"shell":true}}`},
+		{85, `{"tools":{"shell":true}}`, `{"agent":{"context_compact_percent":85},"tools":{"shell":true}}`},
+		{0, `{"tools":{"shell":true}}`, `{"tools":{"shell":true}}`},
+		{85, `{"agent":{"context_warning_percent":95,"context_compact_percent":99}}`, `{"agent":{"context_compact_percent":85}}`},
+		{85, `{"agent":{"context_warning_percent":85}}`, `{"agent":{"context_compact_percent":85}}`},
+		{85, `{"agent":{"context_warning_percent":84}}`, `{"agent":{"context_warning_percent":84,"context_compact_percent":85}}`},
+		{0, `{"agent":{"context_warning_percent":95,"context_compact_percent":99}}`, `{"agent":{"context_warning_percent":95}}`},
+	} {
+		if err := os.WriteFile(path, []byte(tt.in), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := SetContextCompactPercent(path, tt.percent); err != nil {
+			t.Fatal(err)
+		}
+		data, _ := os.ReadFile(path)
+		var got, want map[string]any
+		if err := errors.Join(json.Unmarshal(data, &got), json.Unmarshal([]byte(tt.want), &want)); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("percent %d on %s = %s, want %s", tt.percent, tt.in, data, tt.want)
+		}
 	}
 }

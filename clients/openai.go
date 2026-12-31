@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -144,7 +145,7 @@ func (c *Client) ListModels(ctx context.Context) ([]string, error) {
 		// A provider without a /v1/models endpoint yields no models and no
 		// error; keep that as a nil slice so callers can tell "not supported"
 		// apart from "supported but empty".
-		return nil, err
+		return nil, c.markUnusedOpenAIKey(err)
 	}
 	ids := make([]string, 0, len(models))
 	for _, model := range models {
@@ -290,14 +291,51 @@ func (c *Client) isOllama(ctx context.Context, root string) bool {
 	return err == nil && ok && version.Version != ""
 }
 
-// activeProvider is the type and base URL of the provider requests route to:
-// the router's active profile, or the legacy BaseURL as openai-compatible.
-func (c *Client) activeProvider() (typ, baseURL string) {
+// activeEntry is the provider definition requests route to: the entry the
+// active profile selects, or the single-provider shape the legacy BaseURL/APIKey
+// constructors describe.
+func (c *Client) activeEntry() RouterProvider {
 	if id, ok := c.Router.ActiveProfile(); ok {
-		provider := c.Router.Providers[c.Router.Profiles[id].Provider]
-		return provider.Type, strings.TrimSpace(provider.BaseURL)
+		return c.Router.Providers[c.Router.Profiles[id].Provider]
 	}
-	return compatProviderType, strings.TrimSpace(c.BaseURL)
+	return RouterProvider{Type: compatProviderType, BaseURL: c.BaseURL, APIKey: c.APIKey}
+}
+
+// activeProvider is the type and base URL of the provider requests route to.
+func (c *Client) activeProvider() (typ, baseURL string) {
+	entry := c.activeEntry()
+	return entry.Type, strings.TrimSpace(entry.BaseURL)
+}
+
+// requestKey is the credential a probe may carry: the credential of the entry
+// in use, whose only address the probes below are built from. Only an
+// openai-compatible entry is served in-process; an openai or bedrock entry
+// keeps its key in its own provider process, so a probe must not carry it.
+// Client.APIKey is deliberately not read back here — newRouterDriver copies it
+// onto every keyless entry, so reading it here would broadcast one credential
+// to servers it was never meant for.
+func (c *Client) requestKey() string {
+	entry := c.activeEntry()
+	if entry.Type != compatProviderType {
+		return ""
+	}
+	if entry.APIKeyEnv != "" {
+		return config.Env(entry.APIKeyEnv)
+	}
+	return entry.APIKey
+}
+
+// Local reports whether requests go to a server on this machine or a private
+// network, judged by the host name alone.
+func (c *Client) Local() bool {
+	_, base := c.activeProvider()
+	u, err := url.Parse(base)
+	if err != nil {
+		return false
+	}
+	host := u.Hostname()
+	ip, _ := netip.ParseAddr(host)
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsUnspecified() || host == "localhost" || host == "host.docker.internal" || strings.HasSuffix(host, ".local")
 }
 
 // getJSON GETs endpoint into out. found is false on 404/405 so optional
@@ -307,8 +345,8 @@ func (c *Client) getJSON(ctx context.Context, endpoint string, out any) (found b
 	if err != nil {
 		return false, err
 	}
-	if c.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+c.APIKey)
+	if key := c.requestKey(); key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
 	}
 	resp, err := c.httpClient().Do(req)
 	if err != nil {
@@ -369,7 +407,7 @@ func (c *Client) Embeddings(ctx context.Context, req inference.EmbeddingRequest)
 		return nil, err
 	}
 	vectors, err := driver.Embed(ctx, req)
-	return vectors, normalizeProviderError(err)
+	return vectors, c.markUnusedOpenAIKey(normalizeProviderError(err))
 }
 
 // httpClient returns the client requests are issued through, defaulting to a

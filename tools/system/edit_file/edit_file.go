@@ -5,6 +5,7 @@
 package edit_file
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/invokr-agent/invokr/capability/approval"
@@ -26,7 +28,7 @@ import (
 type editArgs struct {
 	Path    string   `json:"path" desc:"Workspace-relative or absolute path to edit."`
 	Content *string  `json:"content,omitempty" desc:"Full file contents. Set this instead of edits to create or overwrite the whole file, including an empty file."`
-	Edits   []editOp `json:"edits,omitempty" desc:"One or more replacements against the original file; required unless content or delete is set. Overlapping replacements fail atomically."`
+	Edits   editList `json:"edits,omitempty" desc:"One or more replacements against the original file; required unless content or delete is set. Overlapping replacements fail atomically."`
 	DryRun  bool     `json:"dry_run,omitempty" desc:"Validate the edit and report the outcome without writing."`
 	Delete  bool     `json:"delete,omitempty" desc:"Delete the file at path instead of editing it. Give no edits with it."`
 }
@@ -35,6 +37,21 @@ type editOp struct {
 	Old        string `json:"oldText" desc:"Exact text to find in the original file; must be nonempty."`
 	New        string `json:"newText" desc:"Replacement text. Empty deletes matched text."`
 	ReplaceAll bool   `json:"replace_all,omitempty" desc:"Replace every match instead of requiring a unique one."`
+}
+
+type editList []editOp
+
+// UnmarshalJSON also takes the one entry a model sent without its list, and
+// either of them as a string.
+func (l *editList) UnmarshalJSON(data []byte) error {
+	var text string
+	if data[0] == '"' && json.Unmarshal(data, &text) == nil && json.Valid([]byte(text)) {
+		data = bytes.TrimSpace([]byte(text))
+	}
+	if data[0] == '{' {
+		data = slices.Concat([]byte("["), data, []byte("]"))
+	}
+	return json.Unmarshal(data, (*[]editOp)(l))
 }
 
 func (op *editOp) UnmarshalJSON(data []byte) error {
@@ -49,9 +66,13 @@ func (op *editOp) UnmarshalJSON(data []byte) error {
 	return json.Unmarshal(data, (*plain)(op))
 }
 
+// noChange is the operation of a plan whose entries all repeat the file.
+const noChange = "no change"
+
 type preparedEdit struct {
 	args                                     editArgs
 	displayPath, absPath, updated, operation string
+	ruleNames                                []string
 	original                                 string // the file before the write, for the approval diff
 	mode                                     os.FileMode
 	replaced                                 int
@@ -90,14 +111,21 @@ func RegisterEditFileTool(c core.NativeRegistrar, dispatcher events.Dispatcher, 
 			Metadata:    core.WriteWorkspaceAskMetadata("workspace", core.ToolCapabilities{ReadsWorkspace: true, WritesWorkspace: true}),
 		},
 		Decode: func(call *core.ToolCall) (preparedEdit, error) {
-			return prepareEdit(call, wsp)
+			return decodeEdit(call, wsp)
+		},
+		Prepare: func(ctx context.Context, plan preparedEdit) (preparedEdit, error) {
+			var matched []string
+			if len(plan.args.Edits) > 0 {
+				matched = plan.ruleNames
+			}
+			return core.PlanFiles(ctx, editApprovalRequest(plan), matched, plan, planEdit)
 		},
 		Approve: func(ctx context.Context, plan preparedEdit) core.ApprovalDecision {
 			req := editApprovalRequest(plan)
-			req.Confined, req.Writes, req.ReadOnly = true, !plan.args.DryRun, plan.args.DryRun
-			req.Paths, req.Protected = []string{plan.displayPath}, !plan.args.DryRun && wsp.IsProtected(plan.absPath)
-			// A dry run writes nothing, so it never needs a prompt.
-			if plan.args.DryRun {
+			req.Confined, req.Writes, req.ReadOnly = true, plan.writes(), !plan.writes()
+			req.Protected = plan.writes() && wsp.IsProtected(plan.absPath)
+			// A plan that writes nothing never needs a prompt.
+			if !plan.writes() {
 				return core.Automatic(req)
 			}
 			return core.Ask(req)
@@ -112,7 +140,8 @@ func RegisterEditFileTool(c core.NativeRegistrar, dispatcher events.Dispatcher, 
 	})
 }
 
-func prepareEdit(call *core.ToolCall, wsp workspace.Policy) (preparedEdit, error) {
+// decodeEdit reads no file: a standing denial is checked before planEdit does.
+func decodeEdit(call *core.ToolCall, wsp workspace.Policy) (preparedEdit, error) {
 	if err := validateArgKeys(call); err != nil {
 		return preparedEdit{}, err
 	}
@@ -127,15 +156,25 @@ func prepareEdit(call *core.ToolCall, wsp workspace.Policy) (preparedEdit, error
 	if err != nil {
 		return preparedEdit{}, err
 	}
-	plan := preparedEdit{args: args, displayPath: wsp.RelDisplayPath(abs, args.Path), absPath: abs, mode: 0o644}
+	return preparedEdit{args: args, displayPath: wsp.RelDisplayPath(abs), absPath: abs, ruleNames: wsp.RuleNames(args.Path, abs), mode: 0o644}, nil
+}
 
-	if args.Delete {
+func planEdit(plan preparedEdit) (preparedEdit, error) {
+	if plan.args.Delete {
 		return prepareDelete(plan)
 	}
-	if args.Content != nil {
-		return prepareContent(plan)
+	prepare := prepareReplacement
+	if plan.args.Content != nil {
+		prepare = prepareContent
 	}
-	return prepareReplacement(plan)
+	plan, err := prepare(plan)
+	if err == nil {
+		err = workspace.CheckReplacedText(plan.displayPath, plan.original, plan.updated)
+	}
+	if err != nil {
+		return preparedEdit{}, err
+	}
+	return plan, nil
 }
 
 func prepareContent(plan preparedEdit) (preparedEdit, error) {
@@ -152,9 +191,11 @@ func prepareContent(plan preparedEdit) (preparedEdit, error) {
 		return preparedEdit{}, fmt.Errorf("edit %s: path is a directory", plan.displayPath)
 	default:
 		plan.operation, plan.mode = "overwrite", info.Mode().Perm()
-		if content, readErr := os.ReadFile(plan.absPath); readErr == nil {
-			plan.original = string(content)
+		content, readErr := os.ReadFile(plan.absPath)
+		if readErr != nil {
+			return preparedEdit{}, fmt.Errorf("read %s: %w", plan.displayPath, readErr)
 		}
+		plan.original = string(content)
 	}
 	plan.updated, plan.replaced = *plan.args.Content, 1
 	return plan, nil
@@ -179,6 +220,9 @@ func prepareReplacement(plan preparedEdit) (preparedEdit, error) {
 	updated, replaced, err := applyOriginalOps(original, args, plan.displayPath, workspace.DominantEOL(original))
 	if err != nil {
 		return preparedEdit{}, err
+	}
+	if replaced == 0 {
+		plan.operation = noChange
 	}
 	plan.updated, plan.replaced, plan.original = updated, replaced, original
 	return plan, nil
@@ -224,34 +268,20 @@ func prepareDelete(plan preparedEdit) (preparedEdit, error) {
 	if info.IsDir() {
 		return preparedEdit{}, fmt.Errorf("cannot delete %s: it is a directory; only files can be deleted", plan.displayPath)
 	}
-	plan.operation, plan.mode = "delete", info.Mode().Perm()
+	content, err := os.ReadFile(plan.absPath)
+	if err != nil {
+		return preparedEdit{}, fmt.Errorf("read %s: %w", plan.displayPath, err)
+	}
+	plan.operation, plan.mode, plan.original = "delete", info.Mode().Perm(), string(content)
 	return plan, nil
 }
 
 // applyOriginalOps locates all replacements in the original file and writes
 // them only after every match and overlap has been validated.
 func applyOriginalOps(content string, args editArgs, display, eol string) (string, int, error) {
-	ops, err := editOpsFor(args, display)
+	changes, err := allChanges(content, args.Edits, eol)
 	if err != nil {
-		return "", 0, err
-	}
-	type change struct {
-		span [2]int
-		text string
-	}
-	var changes []change
-	for i, op := range ops {
-		spans, lineRung, err := replacementSpans(content, op.Old, op.ReplaceAll)
-		if err != nil {
-			if errors.Is(err, errOldNotFound) {
-				err = notFoundError(content, op.Old)
-			}
-			return "", 0, fmt.Errorf("edit %s: edits[%d]: %w", display, i, err)
-		}
-		text, spans := replacementFor(content, op.New, spans, lineRung, eol)
-		for _, span := range spans {
-			changes = append(changes, change{span, text})
-		}
+		return "", 0, fmt.Errorf("edit %s: %w", display, err)
 	}
 	slices.SortFunc(changes, func(a, b change) int { return cmp.Compare(a.span[0], b.span[0]) })
 	for i := 1; i < len(changes); i++ {
@@ -265,15 +295,208 @@ func applyOriginalOps(content string, args editArgs, display, eol string) (strin
 	return content, len(changes), nil
 }
 
-// editOpsFor validates replacements on an existing file.
-func editOpsFor(args editArgs, display string) ([]editOp, error) {
-	for i, op := range args.Edits {
-		if op.Old == "" {
-			return nil, fmt.Errorf("edit %s: edits[%d]: empty oldText; use content to create or overwrite the file", display, i)
+type change struct {
+	span [2]int
+	text string
+}
+
+// maxReportedEntries bounds the failing entries one error explains.
+const maxReportedEntries = 5
+
+// allChanges collects what every entry does to content, or one error that
+// names all the entries that failed, so that one more try can fix them all.
+func allChanges(content string, ops []editOp, eol string) ([]change, error) {
+	var changes []change
+	var failed []string
+	more := 0
+	for i, op := range ops {
+		unchanged := op.Old == op.New
+		op.Old = stripLinePrefixes(op.Old)
+		if unchanged {
+			op.New = op.Old
 		}
-		args.Edits[i].Old = stripLinePrefixes(op.Old)
+		found, err := opChanges(content, op, eol)
+		switch {
+		case err == nil:
+			changes = append(changes, found...)
+			continue
+		case len(failed) == maxReportedEntries:
+			more++
+			continue
+		case errors.Is(err, errOldNotFound):
+			err = notFoundError(content, op.Old, strings.Contains(strings.Join(failed, ""), wholeFileMark))
+		}
+		failed = append(failed, fmt.Sprintf("edits[%d]: %v", i, err))
 	}
-	return args.Edits, nil
+	if len(failed) == 0 {
+		return changes, nil
+	}
+	if more > 0 {
+		failed = append(failed, fmt.Sprintf("and %d more", more))
+	}
+	return nil, errors.New(strings.Join(failed, "\n"))
+}
+
+// opChanges is what one entry does to content. A match that is not exact may
+// sit at another indentation than oldText, at a different one per span, so
+// each replacement is shifted to its own place.
+func opChanges(content string, op editOp, eol string) ([]change, error) {
+	if op.Old == "" {
+		return nil, errors.New("empty oldText; use content to create or overwrite the file")
+	}
+	spans, lineRung, err := replacementSpans(content, op.Old, op.ReplaceAll)
+	if op.Old == op.New && !errors.Is(err, errOldNotFound) {
+		return nil, nil // it is in the file and stays as it is, however many times
+	}
+	if err != nil {
+		return nil, err
+	}
+	text, spans := replacementFor(content, op.New, spans, lineRung, eol)
+	changes := make([]change, len(spans))
+	for i, span := range spans {
+		changes[i] = change{span, text}
+		if !lineRung {
+			if doublesIndent(content, span[0], op) {
+				return nil, doubleIndentError(content, span[0])
+			}
+			if bodyTooShallow(content, span[0], op) {
+				return nil, shallowBodyError(content, span[0])
+			}
+			continue
+		}
+		shifted, ok := shiftIndent(content[span[0]:span[1]], op.Old, text)
+		if !ok {
+			return nil, errOldNotFound
+		}
+		changes[i].text = shifted
+	}
+	return changes, nil
+}
+
+func doubleIndentError(content string, start int) error {
+	line := content[strings.LastIndexByte(content[:start], '\n')+1:]
+	return fmt.Errorf("newText would indent line %d twice, because oldText leaves out its indentation %q. Start oldText with that indentation, and newText with the one the line should get",
+		1+strings.Count(content[:start], "\n"), indentOf(line))
+}
+
+// doublesIndent reports that op's exact match at start leaves indentation of its
+// line in place that newText has once more. Whether newText then holds the depth
+// it wants or is meant to go deeper cannot be told; an oldText with the whole
+// indentation leaves nothing in place, so there a deeper newText is on purpose.
+func doublesIndent(content string, start int, op editOp) bool {
+	kept := content[strings.LastIndexByte(content[:start], '\n')+1 : start]
+	first, _, _ := strings.Cut(op.Old, "\n")
+	return kept != "" && isBlank(kept) && !isBlank(first) && strings.HasPrefix(op.New, kept+indentOf(first))
+}
+
+func shallowBodyError(content string, start int) error {
+	line := content[strings.LastIndexByte(content[:start], '\n')+1:]
+	return fmt.Errorf("newText opens a block on line %d, but its next line would not be indented deeper, because oldText leaves out its indentation %q. Start oldText and every line of newText with that indentation",
+		1+strings.Count(content[:start], "\n"), indentOf(line))
+}
+
+// bodyTooShallow reports that newText opens a block on its first line, which keeps
+// the indentation in front of op's exact match, while the body has no more than
+// that: newText was then indented from column 0. Case labels and list items may
+// stand at the depth of the line that opens them.
+func bodyTooShallow(content string, start int, op editOp) bool {
+	kept := content[strings.LastIndexByte(content[:start], '\n')+1 : start]
+	first, rest, _ := strings.Cut(op.New, "\n")
+	opens := strings.TrimRight(first, " \t\r")
+	if kept == "" || !isBlank(kept) || indentOf(first) != "" || !strings.HasSuffix(opens, ":") && !strings.HasSuffix(opens, "{") {
+		return false
+	}
+	lines := strings.Split(rest, "\n")
+	body := slices.IndexFunc(lines, func(line string) bool { return !isBlank(line) })
+	if body < 0 || sameDepthLine.MatchString(lines[body]) {
+		return false
+	}
+	in := indentOf(lines[body])
+	return in != "" && strings.HasPrefix(kept, in)
+}
+
+var sameDepthLine = regexp.MustCompile(`^\s*(case\b|default\b|-|\})`)
+
+// shiftIndent moves newText by the indentation that separates oldText from
+// matched, the file's own text. It reports false when the lines are not all
+// apart by the same amount: there is no safe guess then.
+func shiftIndent(matched, oldText, newText string) (string, bool) {
+	file, old := strings.Split(matched, "\n"), strings.Split(strings.TrimSuffix(oldText, "\n"), "\n")
+	if len(file) != len(old) { // a block anchor match: only the ends pair up
+		file, old = []string{file[0], file[len(file)-1]}, []string{old[0], old[len(old)-1]}
+	}
+	if shift, ok := commonShift(file, old); ok {
+		if shift.add != "" && startsAtDepthOf(file, newText) {
+			// Either newText has the file's own depth already, or it is meant to
+			// go one level deeper: nothing here tells which.
+			return "", false
+		}
+		return shift.apply(newText)
+	}
+	// The model often drops the indentation of the first line alone.
+	if rest, ok := commonShift(file[1:], old[1:]); !ok || rest != (indentShift{}) || indentOf(old[0]) != "" {
+		return "", false
+	}
+	if first, _, _ := strings.Cut(newText, "\n"); isBlank(first) || indentOf(first) != "" {
+		return newText, true
+	}
+	return indentOf(file[0]) + newText, true
+}
+
+// startsAtDepthOf reports that every line of newText begins with the
+// indentation of the first of the file's lines.
+func startsAtDepthOf(file []string, newText string) bool {
+	first := slices.IndexFunc(file, func(line string) bool { return !isBlank(line) })
+	return !isBlank(newText) && !slices.ContainsFunc(strings.Split(newText, "\n"), func(line string) bool {
+		return !isBlank(line) && !strings.HasPrefix(line, indentOf(file[first]))
+	})
+}
+
+func indentOf(line string) string { return line[:len(line)-len(strings.TrimLeft(line, " \t"))] }
+
+func isBlank(line string) bool { return strings.TrimSpace(line) == "" }
+
+// indentShift is how a file's lines are indented against those the model sent.
+type indentShift struct{ add, remove string }
+
+// commonShift is the one shift of all line pairs, blank ones left out, or false.
+func commonShift(file, old []string) (indentShift, bool) {
+	var common *indentShift
+	for i := range file {
+		if isBlank(file[i]) || isBlank(old[i]) {
+			continue
+		}
+		in, sent := indentOf(file[i]), indentOf(old[i])
+		add, deeper := strings.CutSuffix(in, sent)
+		remove, shallower := strings.CutSuffix(sent, in)
+		shift := indentShift{add: add}
+		if !deeper {
+			shift = indentShift{remove: remove}
+		}
+		if !deeper && !shallower || common != nil && *common != shift {
+			return indentShift{}, false
+		}
+		common = &shift
+	}
+	if common == nil {
+		return indentShift{}, true
+	}
+	return *common, true
+}
+
+func (s indentShift) apply(text string) (string, bool) {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		if isBlank(line) {
+			continue
+		}
+		rest, ok := strings.CutPrefix(line, s.remove)
+		if !ok {
+			return "", false
+		}
+		lines[i] = s.add + rest
+	}
+	return strings.Join(lines, "\n"), true
 }
 
 func toEOL(s, eol string) string {
@@ -301,7 +524,7 @@ func replacementSpans(content, oldText string, all bool) ([][2]int, bool, error)
 			break
 		}
 		if len(spans) > 1 && !all {
-			return nil, false, fmt.Errorf("old matches %d locations (first at offsets %d and %d); include surrounding lines to make it unique, or set replace_all", len(spans), spans[0][0], spans[1][0])
+			return nil, false, fmt.Errorf("oldText matches %d locations (lines %s); include surrounding lines to make it unique, or set replace_all", len(spans), lineNumbers(content, spans))
 		}
 		if !all {
 			spans = spans[:1]
@@ -312,6 +535,18 @@ func replacementSpans(content, oldText string, all bool) ([][2]int, bool, error)
 		return spans, true, nil
 	}
 	return nil, false, errOldNotFound
+}
+
+// lineNumbers lists the lines the first few spans start on.
+func lineNumbers(content string, spans [][2]int) string {
+	const most = 5
+	numbers := core.MapSlice(spans[:min(len(spans), most)], func(span [2]int) string {
+		return strconv.Itoa(1 + strings.Count(content[:span[0]], "\n"))
+	})
+	if len(spans) > most {
+		numbers = append(numbers, "...")
+	}
+	return strings.Join(numbers, ", ")
 }
 
 // Block-anchor budgets (#577). The five ladder rungs all require every line of
@@ -381,6 +616,9 @@ func locateBlockAnchor(content, old string) [][2]int {
 // of swallowing a trailing blank line.
 func bestBlockAt(lines []string, offsets []int, i int, want []string, sizes []int, oldLen int) ([2]int, bool) {
 	best, bestScore := [2]int{}, 0.0
+	if tooFar(lines[i+1:], want[1:], sizes, oldLen) {
+		return best, false
+	}
 	for _, size := range sizes {
 		end := i + size - 1
 		if end >= len(lines) {
@@ -390,7 +628,7 @@ func bestBlockAt(lines []string, offsets []int, i int, want []string, sizes []in
 		if span[1]-span[0] > blockAnchorMaxGrowth*oldLen {
 			continue
 		}
-		if score := lineSimilarity(want[1:], lines[i+1:end+1]); score >= blockAnchorMinSimilarity && score > bestScore {
+		if score := lineSimilarity(want[1:], lines[i+1:end+1], blockAnchorMinSimilarity); score >= blockAnchorMinSimilarity && score > bestScore {
 			best, bestScore = span, score
 		}
 	}
@@ -398,11 +636,12 @@ func bestBlockAt(lines []string, offsets []int, i int, want []string, sizes []in
 }
 
 // lineSimilarity scores two blocks by Levenshtein distance over their trimmed
-// UTF-8 bytes, as 1 - distance/byte length of the longer. Iterate every byte:
-// ranging over strings skips continuation-byte cells and can give different
-// Unicode interiors a perfect score. Keep the existing byte-based work bound
-// and ASCII-calibrated threshold, rather than changing the matching policy.
-func lineSimilarity(want, got []string) float64 {
+// UTF-8 bytes, as 1 - distance/byte length of the longer, or 0 for any score
+// below floor. Iterate every byte: ranging over strings skips continuation-byte
+// cells and can give different Unicode interiors a perfect score. Keep the
+// existing byte-based work bound and ASCII-calibrated threshold, rather than
+// changing the matching policy.
+func lineSimilarity(want, got []string, floor float64) float64 {
 	a, b := trimJoin(want), trimJoin(got)
 	if a == b {
 		return 1
@@ -410,23 +649,78 @@ func lineSimilarity(want, got []string) float64 {
 	if a == "" || b == "" || len(a)*len(b) > blockAnchorMaxCells {
 		return 0 // a block that big is not what this rung is for, and the score is quadratic
 	}
-	prev := make([]int, len(b)+1)
-	for j := range prev {
-		prev[j] = j
+	longer := max(len(a), len(b))
+	limit := distanceLimit(longer, floor)
+	distance := editDistance(a, b, limit)
+	if distance > limit {
+		return 0
 	}
-	for i := range len(a) {
-		cur := make([]int, len(b)+1)
-		cur[0] = i + 1
-		for j := range len(b) {
+	return 1 - float64(distance)/float64(longer)
+}
+
+// distanceLimit is the largest distance worth knowing for a score of floor: one
+// more than needed, so that rounding never cuts a match.
+func distanceLimit(longer int, floor float64) int { return int((1-floor)*float64(longer)) + 1 }
+
+// tooFar reports that no block in rest can match want. All candidates begin
+// with the lines of the smallest one; when those alone are further away than
+// the largest one may be, there is no need to score each of them.
+func tooFar(rest, want []string, sizes []int, oldLen int) bool {
+	smallest, largest := slices.Min(sizes)-1, min(slices.Max(sizes)-1, len(rest))
+	if smallest > largest {
+		return true
+	}
+	a, b := trimJoin(rest[:smallest]), trimJoin(want)
+	if len(a)*len(b) > blockAnchorMaxCells {
+		return false
+	}
+	longest := max(len(b), min(len(trimJoin(rest[:largest])), blockAnchorMaxGrowth*oldLen))
+	return distanceRow(a, b, distanceLimit(longest, blockAnchorMinSimilarity)) == nil
+}
+
+// editDistance is the Levenshtein distance of a and b over bytes, or limit+1
+// when it is larger than limit.
+func editDistance(a, b string, limit int) int {
+	if max(len(a)-len(b), len(b)-len(a)) > limit {
+		return limit + 1
+	}
+	row := distanceRow(a, b, limit)
+	if row == nil {
+		return limit + 1
+	}
+	return min(row[len(b)], limit+1)
+}
+
+// distanceRow is the last row of the Levenshtein table: the distances of a to
+// every beginning of b, where any value over limit only means "over limit". It
+// is nil as soon as a whole row is over it, because no later row gets back
+// under. Cells further than limit from the diagonal are over it anyway.
+func distanceRow(a, b string, limit int) []int {
+	row := make([]int, len(b)+1)
+	for j := range row {
+		row[j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		from, to := max(1, i-limit), min(len(b), i+limit)
+		diagonal := row[from-1]
+		row[from-1] = limit + 1
+		if from == 1 {
+			row[0] = i
+		}
+		smallest := row[from-1]
+		for j := from; j <= to; j++ {
 			cost := 1
-			if a[i] == b[j] {
+			if a[i-1] == b[j-1] {
 				cost = 0
 			}
-			cur[j+1] = min(prev[j]+cost, min(cur[j]+1, prev[j+1]+1))
+			diagonal, row[j] = row[j], min(diagonal+cost, row[j]+1, row[j-1]+1)
+			smallest = min(smallest, row[j])
 		}
-		prev = cur
+		if smallest > limit {
+			return nil
+		}
 	}
-	return 1 - float64(prev[len(b)])/float64(max(len(a), len(b)))
+	return row
 }
 
 func trimJoin(lines []string) string {
@@ -454,7 +748,7 @@ func replacementFor(content, newText string, spans [][2]int, lineRung bool, eol 
 // hint against the file on disk rather than the partly-edited buffer: a
 // failed batch is rolled back, so a hint quoting the buffer would tell the
 // model to copy text that is not in the file.
-var errOldNotFound = errors.New("old not found in file")
+var errOldNotFound = errors.New("oldText not found in file")
 
 // keepTrailingCR pulls a span back off the carriage return that terminates its
 // last line, so a CRLF file keeps its own \r\n around the spliced replacement.
@@ -533,7 +827,8 @@ func collapseSpacesLine(s string) string { return strings.Join(strings.Fields(s)
 // notFoundError re-supplies the file's actual text at the point of refusal,
 // so the retry can quote the tool's own output instead of the model's memory.
 // Candidate ranking is diagnostic only; it never authorizes a replacement.
-func notFoundError(content, old string) error {
+// quoted says that the error already holds the whole file, for another entry.
+func notFoundError(content, old string, quoted bool) error {
 	want := strings.Split(strings.TrimSuffix(old, "\n"), "\n")
 	lines, _ := splitWithOffsets(content)
 	if n := len(lines); n > 0 && lines[n-1] == "" {
@@ -546,11 +841,11 @@ func notFoundError(content, old string) error {
 		}
 	}
 	if bestIdx < 0 {
-		return noResemblanceError(content, lines, want[0])
+		return noResemblanceError(content, lines, want[0], quoted)
 	}
 	from, to := max(0, bestIdx-resupplyContext), min(bestIdx+len(want)+resupplyContext, len(lines))
 	var b strings.Builder
-	fmt.Fprintf(&b, "old not found in file; suggested closest match to old starts at line %d.\n", bestIdx+1)
+	fmt.Fprintf(&b, "oldText not found in file; suggested closest match to oldText starts at line %d.\n", bestIdx+1)
 	writeFirstDifference(&b, lines, want, bestIdx)
 	fmt.Fprintf(&b, "Copy the raw text below verbatim into oldText — do not retype it from memory. File's current text, lines %d-%d; closest match in the file:\n", from+1, to)
 	for i := from; i < to; i++ {
@@ -561,7 +856,8 @@ func notFoundError(content, old string) error {
 }
 
 // writeFirstDifference names the first line of old that the file disagrees
-// with, which is usually enough on its own for a near-miss retry.
+// with, or else the indentation, which is usually enough on its own for a
+// near-miss retry.
 func writeFirstDifference(b *strings.Builder, lines, want []string, bestIdx int) {
 	for j, line := range want {
 		if bestIdx+j < len(lines) && strings.TrimSpace(lines[bestIdx+j]) == strings.TrimSpace(line) {
@@ -571,10 +867,20 @@ func writeFirstDifference(b *strings.Builder, lines, want []string, bestIdx int)
 		if bestIdx+j < len(lines) {
 			got = lines[bestIdx+j]
 		}
-		fmt.Fprintf(b, "first difference at old line %d: you gave %q, the file has %q\n", j+1, line, got)
+		fmt.Fprintf(b, "first difference at oldText line %d: you gave %q, the file has %q\n", j+1, line, got)
 		return
 	}
+	uses := ""
+	for _, line := range lines[bestIdx : bestIdx+len(want)] {
+		if indent := indentOf(line); indent != "" && !isBlank(line) {
+			uses = map[bool]string{true: " (the file uses tabs)", false: " (the file uses spaces)"}[indent[0] == '\t']
+			break
+		}
+	}
+	fmt.Fprintf(b, "oldText differs only in indentation%s\n", uses)
 }
+
+const wholeFileMark = "The file's full current contents"
 
 // noResemblanceError handles the miss with no close match at all — the model
 // invented the anchor wholesale, so there is no window to point at. A file
@@ -582,11 +888,14 @@ func writeFirstDifference(b *strings.Builder, lines, want []string, bestIdx int)
 // returned whole; a larger one is not, because flooding the context is the
 // very pressure that caused the fabrication. The model re-reads that one, as
 // it does today.
-func noResemblanceError(content string, lines []string, first string) error {
-	if len(lines) <= resupplyWholeFileLines && len(content) <= resupplyWholeFileBytes {
-		return fmt.Errorf("old not found in file; nothing resembles %q. Copy the raw text below verbatim into oldText — do not retype it from memory. The file's full current contents (%d lines):\n%s", first, len(lines), strings.TrimSuffix(content, "\n"))
+func noResemblanceError(content string, lines []string, first string, quoted bool) error {
+	if quoted {
+		return fmt.Errorf("oldText not found in file; nothing resembles %q. Copy the exact text from the contents above", first)
 	}
-	return fmt.Errorf("old not found in file; nothing resembles %q. The file is %d lines, too large to quote here: read it and copy the exact text into oldText — do not retype it from memory", first, len(lines))
+	if len(lines) <= resupplyWholeFileLines && len(content) <= resupplyWholeFileBytes {
+		return fmt.Errorf("oldText not found in file; nothing resembles %q. Copy the raw text below verbatim into oldText — do not retype it from memory. %s (%d lines):\n%s", first, wholeFileMark, len(lines), strings.TrimSuffix(content, "\n"))
+	}
+	return fmt.Errorf("oldText not found in file; nothing resembles %q. The file is %d lines, too large to quote here: read it and copy the exact text into oldText — do not retype it from memory", first, len(lines))
 }
 
 // Exact lines dominate; bounded whole-line similarity breaks ties without
@@ -603,14 +912,14 @@ func windowScore(lines, want []string, start int) int {
 		case got == exp && exp != "":
 			score += 1000
 		case j == 0 && exp != "":
-			score += max(0, int(100*lineSimilarity([]string{exp}, []string{got}))-50)
+			score += max(0, int(100*lineSimilarity([]string{exp}, []string{got}, 0.5))-50)
 		}
 	}
 	return score
 }
 
 func editApprovalRequest(plan preparedEdit) approval.Request {
-	req := approval.Request{Tool: "edit", Reason: "workspace write", Tier: "write_workspace", Summary: fmt.Sprintf("%s %s", plan.action("edit"), plan.displayPath), Details: fmt.Sprintf("Replacements: %d\n\n%s", plan.replaced, describeOps(plan.args)), Subject: plan.displayPath, SubjectIsPathList: true}
+	req := approval.Request{Tool: "edit", Reason: "workspace write", Tier: "write_workspace", Summary: fmt.Sprintf("%s %s", plan.action("edit"), plan.displayPath), Details: fmt.Sprintf("Replacements: %d\n\n%s", plan.replaced, describeOps(plan.args)), Subject: plan.displayPath, SubjectIsPathList: true, Paths: []string{plan.displayPath}, DenyPaths: plan.ruleNames}
 	if plan.operation != "delete" {
 		req.Diff = &approval.FileDiff{Path: plan.displayPath, Before: plan.original, After: plan.updated}
 	}
@@ -634,10 +943,16 @@ func describeOps(args editArgs) string {
 }
 
 func runPreparedEdit(ctx context.Context, dispatcher events.Dispatcher, plan preparedEdit) (string, error) {
+	if plan.writes() {
+		if err := plan.refresh(); err != nil {
+			dispatchEditAudit(ctx, dispatcher, plan, "failed", err)
+			return "", err
+		}
+	}
 	if plan.operation == "delete" {
 		return runDelete(ctx, dispatcher, plan)
 	}
-	if !plan.args.DryRun {
+	if plan.writes() {
 		if err := os.MkdirAll(filepath.Dir(plan.absPath), 0o755); err != nil {
 			return "", fmt.Errorf("mkdir %s: %w", plan.displayPath, err)
 		}
@@ -649,14 +964,39 @@ func runPreparedEdit(ctx context.Context, dispatcher events.Dispatcher, plan pre
 	return finishEdit(ctx, dispatcher, plan, "applied", editResponse{Path: plan.displayPath, Action: plan.action("update"), Replaced: plan.replaced, DryRun: plan.args.DryRun})
 }
 
+// refresh refuses to go on when the file is no longer the one the plan, and the
+// approval of it, were made from. The mode may have changed: the write keeps it.
+func (p *preparedEdit) refresh() error {
+	info, err := os.Lstat(p.absPath)
+	if p.operation == "create" && os.IsNotExist(err) {
+		return nil
+	}
+	if p.operation != "create" && err == nil && info.Mode().IsRegular() {
+		if content, readErr := os.ReadFile(p.absPath); readErr == nil && string(content) == p.original {
+			p.mode = info.Mode().Perm()
+			return nil
+		}
+	}
+	return fmt.Errorf("%s changed since it was read; read it again and repeat the edit", p.displayPath)
+}
+
+func (p preparedEdit) writes() bool { return !p.args.DryRun && p.operation != noChange }
+
 // action names what the plan does to the file; fallback is the plain-edit
 // word, which the approval prompt and the result spell differently.
 func (p preparedEdit) action(fallback string) string {
 	return cmp.Or(p.operation, fallback)
 }
 
+// maxShownChange bounds the file texts kept for the transcript's diff.
+const maxShownChange = 1 << 20
+
 func dispatchEditAudit(ctx context.Context, dispatcher events.Dispatcher, plan preparedEdit, outcome string, err error) {
-	core.DispatchAudit(ctx, dispatcher, &events.AuditPayload{Action: "edit", Tool: "edit", Paths: []string{plan.displayPath}, DryRun: plan.args.DryRun, Outcome: outcome}, err)
+	payload := &events.AuditPayload{Action: "edit", Tool: "edit", Paths: []string{plan.displayPath}, DryRun: plan.args.DryRun, Outcome: outcome}
+	if err == nil && !plan.args.DryRun && len(plan.original)+len(plan.updated) <= maxShownChange {
+		payload.Change = &events.FileChange{CallID: core.ToolCallIDFromContext(ctx), Before: plan.original, After: plan.updated}
+	}
+	core.DispatchAudit(ctx, dispatcher, payload, err)
 }
 
 var knownArgKeys = []string{"path", "content", "edits", "dry_run", "delete"}

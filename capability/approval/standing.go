@@ -3,6 +3,8 @@ package approval
 import (
 	"cmp"
 	"fmt"
+	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -332,41 +334,58 @@ func (s *Store) applies(g Grant, req Request, now time.Time) bool {
 }
 
 func matchesRequest(g Grant, req Request) bool {
-	if g.Deny && slices.ContainsFunc(req.Paths, func(path string) bool { return globMatch(g.ArgPattern, path) }) {
-		return true
+	if g.Deny {
+		paths := slices.Concat(req.Paths, req.DenyPaths)
+		if req.SubjectIsPathList && len(req.Paths) == 0 {
+			paths = append(paths, strings.Fields(req.Subject)...)
+		}
+		return slices.ContainsFunc(paths, func(path string) bool { return deniesPath(g.ArgPattern, path) }) ||
+			!req.SubjectIsPathList && denyGlob(g.ArgPattern, req.Subject, true)
 	}
 	if req.SubjectIsPathList {
 		if len(req.Paths) > 0 {
-			match := func(path string) bool { return globMatch(g.ArgPattern, path) }
-			if g.Deny {
-				return slices.ContainsFunc(req.Paths, match)
-			}
-			return !slices.ContainsFunc(req.Paths, func(path string) bool { return !match(path) })
+			return !slices.ContainsFunc(req.Paths, func(path string) bool { return !globMatch(g.ArgPattern, path) })
 		}
-		return matchPathList(g.ArgPattern, req.Subject, g.Deny)
+		return matchPathList(g.ArgPattern, req.Subject)
 	}
 	return globMatch(g.ArgPattern, req.Subject)
 }
+
+// deniesPath matches a denial, as written and in its short form, against one name
+// of a file: some callers list names as the model wrote them, others clean ones.
+// With a ".." in a name only the strict wildcard applies, as what such a path
+// leads to is listed under its own name.
+func deniesPath(pattern, name string) bool {
+	if globMatch(pattern, name) {
+		return true
+	}
+	return !slices.Contains(strings.Split(name, "/"), "..") &&
+		(denyGlob(pattern, name, false) || denyGlob(path.Clean(pattern), name, false))
+}
+
+// denyGlob is globMatch for denials. There a '*' has to match anything: what it
+// leaves out is not denied. In a command line it still does not extend a word.
+func denyGlob(pattern, subject string, words bool) bool {
+	expr := strings.ReplaceAll(regexp.QuoteMeta(pattern), `\*`, `.*`)
+	if words {
+		expr = wordStar.ReplaceAllString(expr, `$1(?:[^0-9A-Za-z].*)?`)
+	}
+	return regexp.MustCompile(`(?s)^` + expr + `$`).MatchString(subject)
+}
+
+var wordStar = regexp.MustCompile(`([0-9A-Za-z])\.\*`)
 
 // matchPathList treats subject as a space-separated path list and matches the
 // pattern against each path on its own — never against the joined string, where
 // a '*' expansion could swallow the separator and let `docs/*` cover a patch
 // that also touches `.github/workflows/ci.yml`.
 //
-// The quantifier is the direction of the rule, and getting it backwards fails
-// open: a grant must cover *every* path to approve the call, while a denial
-// fires if it matches *any* path. Requiring every path for a denial would let
+// A grant must cover *every* path to approve the call, while a denial fires if it
+// matches *any* path (matchesRequest). Requiring every path for a denial would let
 // the model escape it by adding one unrelated file to the patch.
-func matchPathList(pattern, subject string, deny bool) bool {
+func matchPathList(pattern, subject string) bool {
 	paths := strings.Fields(subject)
-	if len(paths) == 0 {
-		return false
-	}
-	matches := func(p string) bool { return globMatch(pattern, p) }
-	if deny {
-		return slices.ContainsFunc(paths, matches)
-	}
-	return !slices.ContainsFunc(paths, func(p string) bool { return !matches(p) })
+	return len(paths) > 0 && !slices.ContainsFunc(paths, func(p string) bool { return !globMatch(pattern, p) })
 }
 
 // save persists non-session grants atomically at 0600. Callers must hold s.mu.
@@ -515,6 +534,15 @@ func tierFlagName(tier string) string {
 	return tier
 }
 
+// ExactPattern is the grant pattern that covers subject and nothing else, or
+// false when a pattern cannot say that: a '*' in it would match other text.
+func ExactPattern(subject string) (string, bool) {
+	if strings.Contains(subject, "*") || strings.TrimSpace(subject) != subject || validatePattern(subject) != nil {
+		return "", false
+	}
+	return subject, true
+}
+
 // DerivePattern turns a request subject into a grant pattern that
 // validatePattern will accept: the first two words of the first pipeline
 // segment (the subject cut at the first shell metacharacter) plus " *", so
@@ -523,20 +551,17 @@ func tierFlagName(tier string) string {
 // "..", or a prefix too short to be a meaningful grant.
 //
 // JSON arguments grant exactly themselves: their words are no command prefix.
-// One holding a '*' is refused, as the '*' would match other arguments.
+// Neither may hold a '*' of its own, as it would match other arguments.
 func DerivePattern(subject string) (string, bool) {
 	if strings.HasPrefix(subject, "{") {
-		if strings.Contains(subject, "*") || strings.TrimSpace(subject) != subject || validatePattern(subject) != nil {
-			return "", false
-		}
-		return subject, true
+		return ExactPattern(subject)
 	}
 	if i := strings.IndexAny(subject, patternMetachars); i >= 0 {
 		subject = subject[:i]
 	}
 	words := strings.Fields(subject)
 	pattern := strings.Join(words[:min(2, len(words))], " ") + " *"
-	if len(words) == 0 || validatePattern(pattern) != nil {
+	if len(words) == 0 || strings.Count(pattern, "*") > 1 || validatePattern(pattern) != nil {
 		return "", false
 	}
 	return pattern, true

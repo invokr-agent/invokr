@@ -69,6 +69,26 @@ type AgentResponse struct {
 	Retries map[string]int `json:"retries,omitempty"`
 }
 
+// RunUnfinished says a run stopped at a budget limit or came back with no
+// answer, rather than ending on the model's own reply. The text that exists
+// is still printed; this error is for automation, which cannot otherwise tell
+// "done" from "stopped in the middle".
+type RunUnfinished struct {
+	// Reason is the machine-readable stop reason AgentResponse carries.
+	Reason string
+}
+
+func (e *RunUnfinished) Error() string { return "run not finished: " + e.Reason }
+
+// UnfinishedRun turns a run's stop reason into that error; empty means the
+// run answered on its own, so there is nothing to report.
+func UnfinishedRun(stopReason string) error {
+	if stopReason == "" {
+		return nil
+	}
+	return &RunUnfinished{Reason: stopReason}
+}
+
 type ToolOutcome struct {
 	Tool   string `json:"tool"`
 	Kind   string `json:"kind"`

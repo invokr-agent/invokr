@@ -61,6 +61,7 @@ type patchLine struct {
 
 type plannedFileChange struct {
 	displayPath, absPath, action, original, originalSHA256, updated string
+	ruleNames                                                       []string
 	existed                                                         bool
 	mode                                                            os.FileMode
 }
@@ -89,12 +90,24 @@ func RegisterApplyPatchTool(c core.NativeRegistrar, dispatcher events.Dispatcher
 			Metadata:    metadata,
 		},
 		Decode: func(call *core.ToolCall) (preparedApplyPatch, error) {
-			return prepareApplyPatch(call, workspace)
+			return decodeApplyPatch(call, workspace)
+		},
+		Prepare: func(ctx context.Context, plan preparedApplyPatch) (preparedApplyPatch, error) {
+			var matched []string
+			for _, c := range plan.changes {
+				if c.action != constants.ApplyPatchActionCreate { // the result has the hash of the others
+					matched = append(matched, c.ruleNames...)
+				}
+			}
+			return core.PlanFiles(ctx, patchApprovalRequest(plan.changes, workspace, plan.patchText, plan.hunkCount, plan.args.DryRun), matched, plan, func(plan preparedApplyPatch) (preparedApplyPatch, error) {
+				var err error
+				plan.changes, err = planPatchChanges(plan.ops, workspace)
+				return plan, err
+			})
 		},
 		Approve: func(ctx context.Context, plan preparedApplyPatch) core.ApprovalDecision {
 			req := patchApprovalRequest(plan.changes, workspace, plan.patchText, plan.hunkCount, plan.args.DryRun)
 			req.Confined, req.Writes, req.ReadOnly = true, !plan.args.DryRun, plan.args.DryRun
-			req.Paths = core.MapSlice(plan.changes, func(c plannedFileChange) string { return c.displayPath })
 			req.Protected = !plan.args.DryRun && slices.ContainsFunc(plan.changes, func(c plannedFileChange) bool { return workspace.IsProtected(c.absPath) })
 			// A dry run writes nothing; it only prompts when a hidden or
 			// sensitive path adds a finding beyond the baseline reason.
@@ -113,7 +126,9 @@ func RegisterApplyPatchTool(c core.NativeRegistrar, dispatcher events.Dispatcher
 	})
 }
 
-func prepareApplyPatch(call *core.ToolCall, workspace workspace.Policy) (preparedApplyPatch, error) {
+// decodeApplyPatch reads no file: its changes only name them, so that a
+// standing denial can be checked before planPatchChanges reads.
+func decodeApplyPatch(call *core.ToolCall, workspace workspace.Policy) (preparedApplyPatch, error) {
 	args, err := core.DecodeOptionalToolArgs[applyPatchArgs](call)
 	if err != nil {
 		return preparedApplyPatch{}, fmt.Errorf("parse apply_patch arguments: %w", err)
@@ -131,9 +146,13 @@ func prepareApplyPatch(call *core.ToolCall, workspace workspace.Policy) (prepare
 	if err != nil {
 		return preparedApplyPatch{}, err
 	}
-	changes, err := planPatchChanges(ops, workspace)
-	if err != nil {
-		return preparedApplyPatch{}, err
+	changes := make([]plannedFileChange, len(ops))
+	for i, op := range ops {
+		resolved, err := workspace.ResolveWrite(op.Path)
+		if err != nil {
+			return preparedApplyPatch{}, err
+		}
+		changes[i] = plannedFileChange{displayPath: workspace.RelDisplayPath(resolved), absPath: resolved, ruleNames: workspace.RuleNames(op.Path, resolved), action: op.Action}
 	}
 	return preparedApplyPatch{args: args, patchText: patchText, ops: ops, hunkCount: hunkCount, changes: changes}, nil
 }
@@ -327,8 +346,8 @@ func planPatchChanges(ops []applyPatchOp, workspace workspace.Policy) ([]planned
 	return changes, nil
 }
 
-func planPatchChange(op applyPatchOp, workspace workspace.Policy, deleted map[string]bool) (plannedFileChange, error) {
-	resolved, err := workspace.ResolveWrite(op.Path)
+func planPatchChange(op applyPatchOp, wsp workspace.Policy, deleted map[string]bool) (plannedFileChange, error) {
+	resolved, err := wsp.ResolveWrite(op.Path)
 	if err != nil {
 		return plannedFileChange{}, err
 	}
@@ -337,7 +356,7 @@ func planPatchChange(op applyPatchOp, workspace workspace.Policy, deleted map[st
 	if statErr != nil && !os.IsNotExist(statErr) {
 		return plannedFileChange{}, fmt.Errorf("stat %s: %w", op.Path, statErr)
 	}
-	change := plannedFileChange{displayPath: workspace.RelDisplayPath(resolved, op.Path), absPath: resolved, action: op.Action, existed: exists, mode: 0o644}
+	change := plannedFileChange{displayPath: wsp.RelDisplayPath(resolved), absPath: resolved, ruleNames: wsp.RuleNames(op.Path, resolved), action: op.Action, existed: exists, mode: 0o644}
 	if exists {
 		change.mode = info.Mode().Perm()
 		content, err := os.ReadFile(resolved)
@@ -348,6 +367,9 @@ func planPatchChange(op applyPatchOp, workspace workspace.Policy, deleted map[st
 		change.originalSHA256 = strutil.HashHex(change.original)
 	}
 	if err := applyActionToChange(op, exists && !deleted[resolved], &change); err != nil {
+		return plannedFileChange{}, err
+	}
+	if err := workspace.CheckReplacedText(change.displayPath, change.original, change.updated); err != nil {
 		return plannedFileChange{}, err
 	}
 	return change, nil
@@ -406,6 +428,8 @@ func patchApprovalRequest(changes []plannedFileChange, workspace workspace.Polic
 		// The subject is a path list: a standing grant must match every
 		// touched path, not the joined string as one blob.
 		SubjectIsPathList: true,
+		Paths:             core.MapSlice(changes, func(c plannedFileChange) string { return c.displayPath }),
+		DenyPaths:         slices.Concat(core.MapSlice(changes, func(c plannedFileChange) []string { return c.ruleNames })...),
 	}
 }
 
@@ -424,7 +448,7 @@ func describePatchChanges(changes []plannedFileChange) string {
 }
 
 func applyHunks(original string, hunks []patchHunk) (string, error) {
-	// prepareApplyPatch normalizes CRLF in the patch text, so a CRLF file has
+	// decodeApplyPatch normalizes CRLF in the patch text, so a CRLF file has
 	// to be matched with the carriage return ignored (locateHunk's second
 	// rung): otherwise context copied verbatim out of read_file (which is
 	// byte-faithful, terminators included) can never match, and no model can

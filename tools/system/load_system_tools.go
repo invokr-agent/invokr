@@ -54,7 +54,7 @@ func LoadSystemTools(
 	edit_file.RegisterEditFileTool(caller, deps.Dispatcher, wsp)
 	file_search.RegisterFileSearchTool(caller, deps, wsp)
 	git.RegisterGitTools(caller, deps, wsp)
-	read_file.RegisterReadFileTool(caller, wsp)
+	read_file.RegisterReadFileTool(caller, wsp, deps.App.Agent)
 	lsp.RegisterLSPTools(caller, deps, wsp)
 	web_search.RegisterWebSearchTool(caller, deps)
 	web_fetch.RegisterWebFetchTool(caller, deps)

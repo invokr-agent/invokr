@@ -105,3 +105,16 @@ func TestSummaryFilesTracksAllPathsAcrossCompactions(t *testing.T) {
 		t.Fatalf("recompaction changed inventory: %s", next)
 	}
 }
+
+// The history keeps a wrapped call as the model sent it; its file counts all the same.
+func TestSummaryFilesCountsWrappedCalls(t *testing.T) {
+	message := inference.AssistantMessage("",
+		inference.ToolCall{Name: "edit", Arguments: `{"arguments":{"path":"object.go"}}`},
+		inference.ToolCall{Name: "edit", Arguments: `{"name":"edit","arguments":"{\"path\":\"string.go\"}"}`},
+		inference.ToolCall{Name: "edit", Arguments: `{"path":"plain.go"}`},
+		inference.ToolCall{Name: "read", Arguments: `{"arguments":{"paths":["read.go","plain.go"]}}`})
+	got := summaryFiles([]inference.Message{message}, func(name string) bool { return name == "edit" })
+	if want := summaryFilesPrefix + `{"modified":["object.go","plain.go","string.go"],"read":["read.go"]}`; got != want {
+		t.Fatalf("got %s\nwant %s", got, want)
+	}
+}

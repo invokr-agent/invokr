@@ -16,7 +16,9 @@ import (
 	"github.com/invokr-agent/invokr/tools/core"
 	"github.com/invokr-agent/invokr/tools/integrations"
 	"github.com/invokr-agent/invokr/tools/system"
+	"github.com/invokr-agent/invokr/tools/system/shell"
 	"github.com/invokr-agent/invokr/tools/system/tool_search"
+	"github.com/invokr-agent/invokr/tools/system/workspace"
 
 	"go.uber.org/zap"
 )
@@ -87,6 +89,17 @@ func (c *Caller) Approver() approval.Approver {
 	return c.app.Approver
 }
 
+// ShellCallMayChange classifies one shell call against the configured allowlist
+// and the shell policy. agent sessions duck-type it (like ResolveToolCall) to
+// decide whether one reply's tool calls run in order; without a configured
+// allowlist even `ls` counts as a change.
+func (c *Caller) ShellCallMayChange(call *core.ToolCall) bool {
+	if c == nil {
+		return true
+	}
+	return shell.CallMayChange(c.app.App.Shell, workspace.NewWorkspacePolicy(c.app.App.Workspace), call)
+}
+
 func (c *Caller) Specs() []core.ToolSpec {
 	if c == nil {
 		return nil
@@ -132,7 +145,9 @@ func (c *Caller) advertised(name string) bool {
 		return true
 	}
 	allowlist := c.app.App.Tools.Allowlist
-	return len(allowlist) == 0 || slices.Contains(allowlist, name)
+	// pflag's CSV reader keeps the space after a comma, so trim here or
+	// "shell, read" advertises only shell.
+	return len(allowlist) == 0 || slices.ContainsFunc(allowlist, func(entry string) bool { return strings.TrimSpace(entry) == name })
 }
 
 func (c *Caller) HandleCall(ctx context.Context, call *core.ToolCall) (result string, err error) {

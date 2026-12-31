@@ -97,7 +97,18 @@ func (p *TurnProcessor) defaultToolCall(ctx context.Context, turn int, messages 
 	assistant.Reasoning = completion.reasoning
 	p.dispatchReasoning(ctx, turn, completion.reasoning)
 	messages = append(messages, assistant)
-	if completion.syntheticFailure {
+	if completion.syntheticFailure || completion.gaveUp {
+		if completion.gaveUp {
+			// A give-up summary can still arrive in the tagged reply form; parse it
+			// like a normal answer so the JSON does not reach the user. Any tool
+			// call the summary holds is ignored: this path is finished.
+			if parsed, perr := p.syntax.ParseAssistantOutput(answer); perr == nil && parsed.ToolCall == nil {
+				answer = stripToolCallMarkup(parsed.Reply)
+			} else {
+				answer = stripToolCallMarkup(answer)
+			}
+			answer = cmp.Or(answer, toolCallFailedAnswer)
+		}
 		outcome := turnpkg.ToolOutcome{Tool: "unknown", Kind: turnpkg.OutcomeKindParseError, Detail: "tool call arguments unparseable after retry"}
 		return turnResult{done: true, answer: answer, usage: completion.usage, outcomes: []turnpkg.ToolOutcome{outcome}, stopReason: stopReasonProviderError}, messages, nil
 	}
@@ -178,11 +189,12 @@ func (p *TurnProcessor) nativeToolCall(ctx context.Context, turn int, messages [
 	p.dispatchReasoning(ctx, turn, completion.reasoning)
 	messages = append(messages, assistant)
 
-	run := p.runCallsParallel
+	var results []nativeCallResult
 	if p.batchNeedsOrder(completion.toolCalls) {
-		run = p.runCallsInOrder
+		results = p.runCallsInOrder(ctx, turn, completion.toolCalls, p.batchHaltsOnFailure(completion.toolCalls))
+	} else {
+		results = p.runCallsParallel(ctx, turn, completion.toolCalls)
 	}
-	results := run(ctx, turn, completion.toolCalls)
 
 	outcomes, sigs := make([]turnpkg.ToolOutcome, 0, len(results)), make([]toolCallSignature, 0, len(results))
 	for _, res := range results {
@@ -217,17 +229,26 @@ func (p *TurnProcessor) runCallsParallel(ctx context.Context, turn int, calls []
 	return results
 }
 
-// runCallsInOrder executes a batch that writes or runs code one call at a
-// time, in the order the model emitted it, and stops at the first hard
-// failure. A small model's `[edit, shell "pytest"]` batch is a sequence,
-// not a set: racing the test against the edit, or running it after the edit
-// was rejected, reports "the fix didn't work" for a fix that never landed.
-func (p *TurnProcessor) runCallsInOrder(ctx context.Context, turn int, calls []inference.ToolCall) []nativeCallResult {
+// runCallsInOrder executes a batch that may change something one call at a
+// time, in the order the model emitted it: `mkdir out` then `touch out/a` is
+// a sequence, not a race. haltOnFailure keeps the stop-after-failure rule only
+// for a reply that edits a file; two shell commands are not known to depend
+// on each other, so a failing one must not skip its neighbours.
+func (p *TurnProcessor) runCallsInOrder(ctx context.Context, turn int, calls []inference.ToolCall, haltOnFailure bool) []nativeCallResult {
 	results, batch := make([]nativeCallResult, 0, len(calls)), time.Now()
 	for i, nativeCall := range calls {
+		// An interrupt between calls settles the rest of the reply without starting
+		// it: the transcript still needs one result per call the model emitted.
+		if ctx.Err() != nil {
+			for _, rest := range calls[i:] {
+				err := fmt.Errorf("canceled: the reply was interrupted before this call; call %s again if you still need it", strings.TrimSpace(rest.Name))
+				results = append(results, nativeCallResult{message: p.codec.NativeToolResultMessage(rest.ID, syntax.ErrorPayload(err))})
+			}
+			break
+		}
 		res := p.processNativeCallSafe(approval.WithCall(ctx, nativeCall.ID, batch, i), turn, nativeCall)
 		results = append(results, res)
-		if !isHardFailure(res.outcome) {
+		if !haltOnFailure || !isHardFailure(res.outcome) {
 			continue
 		}
 		for _, rest := range calls[i+1:] {
@@ -239,34 +260,118 @@ func (p *TurnProcessor) runCallsInOrder(ctx context.Context, turn int, calls []i
 	return results
 }
 
-// batchNeedsOrder reports whether the batch contains a plain workspace edit
-// (a tool that writes but does not run code, e.g. edit or apply_patch).
-// Only then is the batch a sequence — `[edit, shell "pytest"]` — where
-// racing the check against the edit, or running it after the edit was
-// rejected, reports "the fix didn't work" for a fix that never landed. A
-// batch of independent commands (several shell calls, a matrix of toolbox
-// probes) keeps running in parallel, so approval queueing and one probe's
-// failure do not serialize or skip its neighbours.
+// batchNeedsOrder reports whether one reply's calls form a sequence: when any
+// of them may change the workspace or run code, only the order the model
+// emitted them is a safe schedule (`mkdir out`, then `touch out/a`). A reply
+// whose calls all only read keeps running them at the same time, so their
+// approvals can still share the panel.
 func (p *TurnProcessor) batchNeedsOrder(calls []inference.ToolCall) bool {
 	if len(calls) < 2 || p.tools == nil {
 		return false
 	}
-	names := make([]string, 0, len(calls))
-	for _, call := range calls {
-		name := strings.TrimSpace(call.Name)
-		if name == "tools" {
-			var args tool_search.Args
-			if json.Unmarshal([]byte(call.Arguments), &args) != nil || args.Action != "run" {
-				return true
-			}
-			name = args.Name
-		}
-		names = append(names, name)
+	specs := p.tools.Specs()
+	if slices.ContainsFunc(calls, func(call inference.ToolCall) bool { return p.callMayChange(call, specs) }) {
+		return true
 	}
-	return slices.ContainsFunc(p.tools.Specs(), func(spec core.ToolSpec) bool {
-		c := spec.Metadata.Capabilities
-		return c.WritesWorkspace && !c.ExecutesCode && slices.Contains(names, spec.Name)
+	return delegatesMixedWithOtherCalls(calls)
+}
+
+// delegatesMixedWithOtherCalls covers the helper agent: it may write, so a reply
+// that delegates and also does anything else keeps the emitted order. A reply
+// of nothing but delegations still runs side by side, each helper ordering its
+// own writes.
+func delegatesMixedWithOtherCalls(calls []inference.ToolCall) bool {
+	delegating := slices.ContainsFunc(calls, isDelegateCall)
+	return delegating && slices.ContainsFunc(calls, func(call inference.ToolCall) bool { return !isDelegateCall(call) })
+}
+
+func isDelegateCall(call inference.ToolCall) bool {
+	name, _ := callTarget(call)
+	return name == delegateToolName
+}
+
+// batchHaltsOnFailure keeps the stop-after-failure rule for a reply that edits
+// a file: after a failed edit the later calls would run against a file that
+// never changed, and report a fix that never landed.
+func (p *TurnProcessor) batchHaltsOnFailure(calls []inference.ToolCall) bool {
+	if len(calls) < 2 || p.tools == nil {
+		return false
+	}
+	specs := p.tools.Specs()
+	return slices.ContainsFunc(calls, func(call inference.ToolCall) bool { return p.callEditsFiles(call, specs) })
+}
+
+const shellToolName = "shell"
+const toolsToolName = "tools"
+const delegateToolName = "delegate_task"
+
+// callEditsFiles names a tool that writes but runs no code (edit, apply_patch):
+// the only failure that makes the rest of a reply meaningless.
+func (p *TurnProcessor) callEditsFiles(call inference.ToolCall, specs []core.ToolSpec) bool {
+	name, manages := callTarget(call)
+	if manages {
+		return false
+	}
+	caps, known := capsFromSpecs(specs, name)
+	return known && caps.WritesWorkspace && !caps.ExecutesCode
+}
+
+// callMayChange reports whether one call could change something: a tool that
+// writes or runs code, a shell line the shell policy cannot prove read-only,
+// and tool management (which tools exist at all). A read-only tool, a tool
+// invokr does not know (nothing runs; it fails on its own) and a nested
+// helper agent (its own session orders its writes) leave the reply parallel.
+func (p *TurnProcessor) callMayChange(call inference.ToolCall, specs []core.ToolSpec) bool {
+	name, manages := callTarget(call)
+	if manages {
+		return true
+	}
+	if name == delegateToolName {
+		return false
+	}
+	if name == shellToolName {
+		return p.shellCallMayChange(call)
+	}
+	caps, known := capsFromSpecs(specs, name)
+	return known && (caps.WritesWorkspace || caps.ExecutesCode)
+}
+
+// shellCallMayChange asks the shell tool for the answer with its own rule table
+// and configured allowlist, so this decision never grows a second list. A caller
+// that exposes no classifier cannot prove the line read-only: treat it as a
+// change, the same fail-closed default as the rule table.
+func (p *TurnProcessor) shellCallMayChange(call inference.ToolCall) bool {
+	classifier, ok := p.tools.(interface {
+		ShellCallMayChange(*core.ToolCall) bool
 	})
+	if !ok {
+		return true
+	}
+	return classifier.ShellCallMayChange(&core.ToolCall{Name: shellToolName, Arguments: json.RawMessage(call.Arguments)})
+}
+
+// callTarget resolves the tool one call runs. A tools "run" call names its
+// target; any other management action changes which tools exist and is named
+// by the manager itself, as is a call whose arguments cannot be read.
+func callTarget(call inference.ToolCall) (name string, manages bool) {
+	name = strings.TrimSpace(call.Name)
+	if name != toolsToolName {
+		return name, false
+	}
+	var args tool_search.Args
+	if json.Unmarshal([]byte(call.Arguments), &args) != nil || args.Action != "run" {
+		return name, true
+	}
+	return strings.TrimSpace(args.Name), false
+}
+
+func capsFromSpecs(specs []core.ToolSpec, name string) (core.ToolCapabilities, bool) {
+	for _, spec := range specs {
+		if spec.Name == name {
+			return spec.Metadata.Capabilities, true
+		}
+	}
+	return core.ToolCapabilities{}, false
 }
 
 func isHardFailure(outcome *turnpkg.ToolOutcome) bool {

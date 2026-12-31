@@ -153,7 +153,7 @@ func TestEvidenceOverlayDoesNotStealApprovalAndPlainKeepsGuard(t *testing.T) {
 		t.Fatal("evidence overlay obscured pending approval")
 	}
 	settlePanel(m)
-	m.updateKey(testTextKey("n"))
+	pressAnswer(m, "n")
 	<-done
 
 	var out bytes.Buffer
@@ -197,4 +197,13 @@ func TestExecutionWarningCountsEachCallOnce(t *testing.T) {
 func renderedOverlay(m *model) string {
 	m.overlay.Render("", 120, 40)
 	return m.overlay.Content()
+}
+
+func TestTurnWithoutCallsDoesNotPointAtRecordedCalls(t *testing.T) {
+	if got := recordedHint("Interrupted", 0); got != "" {
+		t.Errorf("no calls: %q", got)
+	}
+	if got := recordedHint("Failed", 2); got != "Failed · 2 recorded · Alt+R" {
+		t.Errorf("two calls: %q", got)
+	}
 }

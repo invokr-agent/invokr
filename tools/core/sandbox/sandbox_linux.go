@@ -29,6 +29,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/invokr-agent/invokr/config"
+	"github.com/invokr-agent/invokr/constants"
 	"github.com/invokr-agent/invokr/tools/core"
 	"golang.org/x/sys/unix"
 )
@@ -283,6 +285,7 @@ func writeSandboxScript(plan Plan, toolDir string) (string, func(), error) {
 		writeSandboxBind(&b, root, p, source, index < len(plan.RO))
 	}
 	writeSealedBinds(&b, root, plan)
+	writeSecretMasks(&b, root, plan)
 	if err := writeAllowedHosts(&b, root, plan.AllowHosts); err != nil {
 		cleanup()
 		return "", nil, err
@@ -299,7 +302,8 @@ func writeSandboxScript(plan Plan, toolDir string) (string, func(), error) {
 	// the old root onto the new root at the same path, then lazily unmount
 	// the (now topmost) old layer.
 	b.WriteString("cd \"$ROOT\"\npivot_root . .\numount -l . 2>/dev/null || true\n")
-	fmt.Fprintf(&b, "cd %s\nPATH=\"$INVOKR_CALLER_PATH\"\nunset INVOKR_CALLER_PATH\nexec \"$@\"\n", shellEscape(toolDir))
+	// The command runs in a nested user namespace, still as uid 0.
+	fmt.Fprintf(&b, "cd %s\nNEST=$(command -v unshare)\nPATH=\"$INVOKR_CALLER_PATH\"\nunset INVOKR_CALLER_PATH\nexec \"$NEST\" --user --map-root-user -- \"$@\"\n", shellEscape(toolDir))
 
 	scriptPath := filepath.Join(root, ".sandbox-init.sh")
 	if err := os.WriteFile(scriptPath, []byte(b.String()), 0o700); err != nil {
@@ -378,7 +382,7 @@ func probeSandboxSupport() bool {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	args := slices.Concat(namespaceArgs, []string{"--net", "--mount-proc", "true"})
+	args := slices.Concat(namespaceArgs, []string{"--net", "--mount-proc", "unshare", "--user", "--map-root-user", "true"})
 	return exec.CommandContext(ctx, "unshare", args...).Run() == nil
 }
 
@@ -399,5 +403,27 @@ func writeSealedBinds(b *strings.Builder, root string, plan Plan) {
 		// after authorization must fail the mount, not recreate host state.
 		target := shellEscape(filepath.Join(root, p))
 		fmt.Fprintf(b, "mount --bind %s %s\nmount -o remount,bind,ro,nosuid,nodev %s\n", shellEscape(p), target, target)
+	}
+}
+
+// writeSecretMasks covers every secret of invokr that a mount brought along with
+// an empty file. A tool keeps the token in its own directory.
+func writeSecretMasks(b *strings.Builder, root string, plan Plan) {
+	b.WriteString(": > \"$ROOT/.sandbox-empty\"\n")
+	own := map[string]bool{}
+	var paths []string
+	for _, mount := range slices.Concat(plan.RO, plan.RW) {
+		for _, rel := range config.SecretsBelow(mount) {
+			path := filepath.Join(mount, rel)
+			own[path] = own[path] || strings.HasPrefix(rel, constants.ToolSecretsFile)
+			paths = append(paths, path)
+		}
+	}
+	for _, path := range paths {
+		if own[path] {
+			continue
+		}
+		// A temporary copy may be gone by now; any other failure stops the command.
+		fmt.Fprintf(b, "if [ -e %[1]s ]; then mount --bind \"$ROOT/.sandbox-empty\" %[1]s && mount -o remount,bind,ro,nosuid,nodev %[1]s || [ ! -e %[1]s ]; fi\n", shellEscape(filepath.Join(root, path)))
 	}
 }

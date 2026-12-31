@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/invokr-agent/invokr/constants"
+
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
 )
@@ -39,28 +41,37 @@ func TestValidateRejectsNegativeValues(t *testing.T) {
 	}
 }
 
-func TestValidateRejectsInvalidContextThresholds(t *testing.T) {
-	for _, agent := range []AgentConfig{
-		{ContextWarningPercent: 70, ContextCompactPercent: -1},
-		{ContextWarningPercent: 70, ContextCompactPercent: 70},
-		{ContextWarningPercent: 80, ContextCompactPercent: 70},
-		{ContextWarningPercent: 0, ContextCompactPercent: 85},
-		{ContextWarningPercent: 70, ContextCompactPercent: 100},
-		{ContextWarningPercent: 80},
-		{ContextWarningPercent: -1},
+func TestValidateContextPercents(t *testing.T) {
+	const warning, compact = "agent.context_warning_percent", "agent.context_compact_percent"
+	for _, tt := range []struct {
+		warning, compact int
+		refused          string // the field the error names, "" when valid
+	}{
+		{0, 0, ""},
+		{0, 99, ""},
+		{0, 1, ""},
+		{85, 0, ""},
+		{99, 0, ""},
+		{70, 85, ""},
+		{98, 99, ""},
+		{85, 70, warning},
+		{70, 70, warning},
+		{100, 0, warning},
+		{-1, 0, warning},
+		{0, 100, compact},
+		{0, -1, compact},
+		{70, 100, compact},
 	} {
-		if err := (AppConfig{Agent: agent}).Validate(nil); err == nil {
-			t.Fatalf("Validate(%#v) error = nil", agent)
+		err := (AppConfig{Agent: AgentConfig{ContextWarningPercent: tt.warning, ContextCompactPercent: tt.compact}}).Validate(nil)
+		if tt.refused == "" {
+			if err != nil {
+				t.Errorf("warning %d, compact %d refused: %v", tt.warning, tt.compact, err)
+			}
+			continue
 		}
-	}
-	for _, agent := range []AgentConfig{
-		{},
-		{ContextWarningPercent: 70},
-		{ContextWarningPercent: 1, ContextCompactPercent: 2},
-		{ContextWarningPercent: 98, ContextCompactPercent: 99},
-	} {
-		if err := (AppConfig{Agent: agent}).Validate(nil); err != nil {
-			t.Fatalf("Validate(%#v) rejected valid thresholds: %v", agent, err)
+		value := map[string]int{warning: tt.warning, compact: tt.compact}[tt.refused]
+		if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("%s is %d,", tt.refused, value)) || !strings.Contains(err.Error(), "automatic") {
+			t.Errorf("warning %d, compact %d: error = %v, want %s with its value and the automatic hint", tt.warning, tt.compact, err, tt.refused)
 		}
 	}
 }
@@ -201,5 +212,14 @@ func TestValidateQuietOnFreshHome(t *testing.T) {
 	}
 	if logs.Len() != 0 {
 		t.Fatalf("warned on a fresh home: %v", logs.All())
+	}
+}
+
+func TestValidateToolResultMinimum(t *testing.T) {
+	for tokens, valid := range map[int]bool{0: true, 1: false, constants.ToolResultMinTokens - 1: false, constants.ToolResultMinTokens: true} {
+		err := AppConfig{Agent: AgentConfig{ToolResultMaxTokens: tokens}}.Validate(nil)
+		if (err == nil) != valid || err != nil && !strings.Contains(err.Error(), "agent.tool_result_max_tokens must be at least 256") {
+			t.Errorf("%d tokens: %v", tokens, err)
+		}
 	}
 }

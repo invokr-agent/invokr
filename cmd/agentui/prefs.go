@@ -19,6 +19,8 @@ type prefs struct {
 	// config's ui.syntax_theme, on the same principle as HideHints: what the
 	// user changed with a keystroke should still be true tomorrow.
 	SyntaxTheme string `json:"syntax_theme,omitempty"`
+	// Theme is the theme kept in the settings View tab; it shadows ui.theme.
+	Theme string `json:"theme,omitempty"`
 	// MouseMode is the tracking preset picked in the settings View tab. Empty means
 	// the default ("on"), which is what every prefs file written before it holds.
 	MouseMode string `json:"mouse_mode,omitempty"`

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/invokr-agent/invokr/constants"
 	"github.com/invokr-agent/invokr/support/fsutil"
 	"github.com/invokr-agent/invokr/tools/core"
 )
@@ -76,7 +77,7 @@ func (p *executableTool) requestBytes(ctx context.Context, call *core.ToolCall) 
 	}{call, creds})
 }
 
-const secretsFile = ".secrets.json"
+const secretsFile = constants.ToolSecretsFile
 
 // WriteToolSecret stores token as {"token": ...} in the tool's owner-only
 // secrets file, replacing any previous one atomically.

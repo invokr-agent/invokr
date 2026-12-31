@@ -47,6 +47,11 @@ func (r *Runner) takeSteered() []string {
 
 // A pending nudge stays last: afterModelTurn drops the last message as the nudge.
 func (r *Runner) injectSteered(ctx context.Context, req RunRequest, state *runState) {
+	// A stopped turn leaves them to the surface's queue; before the request is
+	// recorded they would land ahead of it.
+	if ctx.Err() != nil || !state.recorded {
+		return
+	}
 	taken := r.takeSteered()
 	if len(taken) == 0 {
 		return

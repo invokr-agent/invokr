@@ -47,9 +47,9 @@ func RunGitIdentityStep(in io.Reader, out io.Writer, homeDir string) (config.Git
 		return config.GitIdentityConfig{}, fmt.Errorf("a git identity needs a name and an email; `invokr setup git-identity --reset` clears what is stored")
 	}
 	if identity.SigningKey != "" {
-		// Copy the key into the Invokr home under a fixed name: a sandboxed commit
-		// can only sign with the one file the sandbox mounts, and the stored name lets
-		// the path resolve against whichever home is in use. The host's ~/.ssh is
+		// Copy the key into the Invokr home under a fixed name: invokr loads it from
+		// there to sign sandboxed commits, and the stored name lets the path resolve
+		// against whichever home is in use. The host's ~/.ssh is
 		// never written.
 		key, err := storeSigningKey(identity.SigningKey, homeDir)
 		if err != nil {
@@ -85,8 +85,8 @@ func loginGitHub(homeDir string) error {
 
 // storeSigningKey copies the answered key to one fixed file under the Invokr
 // home at 0600, tightening a wider copy an earlier run left there. Only the
-// private half travels; the key needs no passphrase, as no ssh-agent runs
-// inside the sandbox.
+// private half travels; the key must need no passphrase, as nothing asks for
+// one when invokr loads it.
 func storeSigningKey(source, homeDir string) (string, error) {
 	if err := fsutil.CopyFile(source, config.GitIdentityKeyPath(homeDir), 0o600); err != nil {
 		return "", err

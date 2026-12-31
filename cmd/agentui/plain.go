@@ -2,11 +2,14 @@ package agentui
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"fmt"
 	"io"
 	"strings"
 	"sync"
+
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/invokr-agent/invokr/capability/approval"
 	"github.com/invokr-agent/invokr/platform/events"
@@ -37,6 +40,10 @@ func runPlainWithCommands(ctx context.Context, session turn.Session, commands Co
 
 	writePlain(out, renderIntro(0, 0), "\n", renderPrompt())
 
+	// unfinished is the last prompt that stopped at a limit or gave no answer.
+	// Every prompt in a pipe is worked on, so one that did not finish decides
+	// the run's exit code at the end, however tidy the later answers look.
+	var unfinished error
 	scanner := bufio.NewScanner(in)
 	scanned := make(chan bool, 1)
 	for {
@@ -48,7 +55,7 @@ func runPlainWithCommands(ctx context.Context, session turn.Session, commands Co
 		case ok = <-scanned:
 		}
 		if !ok {
-			return scanner.Err()
+			return cmp.Or(scanner.Err(), unfinished)
 		}
 		text := strings.TrimSpace(scanner.Text())
 
@@ -59,7 +66,7 @@ func runPlainWithCommands(ctx context.Context, session turn.Session, commands Co
 
 		handled, exit := handlePlainLocalCommandWithBackend(ctx, out, session, commands, text)
 		if exit {
-			return nil
+			return unfinished
 		}
 		if handled {
 			continue
@@ -71,6 +78,7 @@ func runPlainWithCommands(ctx context.Context, session turn.Session, commands Co
 			return err
 		}
 		renderer.finish(resp)
+		unfinished = cmp.Or(turn.UnfinishedRun(resp.StopReason), unfinished)
 	}
 }
 
@@ -100,9 +108,38 @@ func denyPlainApprovals(approvals *approval.Broker, grants *approval.Store, errO
 type plainResponseRenderer struct {
 	out, errOut   io.Writer
 	deltaRendered bool
+	// held is the tail of a delta cut mid-escape-sequence.
+	held string
+}
+
+// writeDelta prints one streamed piece of an answer. A provider may cut a
+// chunk in the middle of an escape sequence, so an unterminated sequence at the
+// end of a chunk waits for its rest instead of leaking a bare 0x1b.
+func (r *plainResponseRenderer) writeDelta(text string) {
+	if r.held != "" {
+		text = r.held + text
+		r.held = ""
+	}
+	if i := unterminatedEscape(text); i >= 0 {
+		r.held, text = text[i:], text[:i]
+	}
+	writePlain(r.out, text)
+}
+
+// unterminatedEscape is where an escape sequence that never ends starts, or -1
+// when every sequence in s is complete.
+func unterminatedEscape(s string) int {
+	i := strings.LastIndexByte(s, 0x1b)
+	if i >= 0 && ansi.Strip(s[i:]+"x") == "" {
+		return i
+	}
+	return -1
 }
 
 func (r *plainResponseRenderer) handleEvent(ev events.Event) {
+	if ev.Type == events.EventAudit { // a file change: plain mode draws no diffs
+		return
+	}
 	if ev.Type == events.EventUsage {
 		// stdout carries the answer alone, so the running context line goes to
 		// stderr with the tool trace; a piped response stays byte-identical. A
@@ -120,10 +157,11 @@ func (r *plainResponseRenderer) handleEvent(ev events.Event) {
 		writePlain(r.out, renderResponseHeader(0), "\n")
 		r.deltaRendered = true
 	}
-	writePlain(r.out, ev.Delta.Text)
+	r.writeDelta(ev.Delta.Text)
 }
 
 func (r *plainResponseRenderer) finish(resp turn.AgentResponse) {
+	r.held = "" // a cut-off sequence holds no words of its own
 	if !r.deltaRendered {
 		message := turn.AppendExecutionGuard(turn.AppendToolOutcomeGuard(resp.Message, resp.ToolFailures), resp.ExecutionEvidence)
 		writePlain(r.out, renderResponseWithUsage(message, resp.Usage, 0), "\n\n", renderPrompt())
@@ -187,9 +225,12 @@ func renderModelList(models []string, current string) string {
 // unguarded Fprint calls interleave mid-line.
 var plainWriteMu sync.Mutex
 
+// writePlain is every plain-mode write. A pipe has no terminal to paint for,
+// so escape sequences — the app's own styling and anything the model streamed —
+// are taken out here; the words and line breaks stay.
 func writePlain(w io.Writer, args ...any) {
 	plainWriteMu.Lock()
 	defer plainWriteMu.Unlock()
 	//nolint:errcheck
-	fmt.Fprint(w, args...)
+	fmt.Fprint(w, ansi.Strip(fmt.Sprint(args...)))
 }

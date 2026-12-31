@@ -6,7 +6,7 @@
 [![CI](https://github.com/invokr-agent/invokr/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/invokr-agent/invokr/actions/workflows/ci.yml)
 [![E2E](https://github.com/invokr-agent/invokr/actions/workflows/e2e.yml/badge.svg?branch=main&event=push)](https://github.com/invokr-agent/invokr/actions/workflows/e2e.yml)
 
-![Invokr TUI: a prompt, a tiered shell approval, the answer, and the /usage panel](docs/assets/demo.gif)
+![Invokr TUI: it finds and fixes a price parsing bug, asks before the edit and before the shell command, and runs the tests](docs/assets/demo.gif)
 
 ---
 

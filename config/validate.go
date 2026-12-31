@@ -22,10 +22,8 @@ func (c AppConfig) Validate(logger *zap.Logger) error {
 	if err := c.Agent.ValidateModelOptions(); err != nil {
 		return err
 	}
-	compact := cmp.Or(c.Agent.ContextCompactPercent, constants.ContextCompactPercent)
-	if c.Agent.ContextWarningPercent < 0 || c.Agent.ContextWarningPercent >= compact || compact >= 100 ||
-		(c.Agent.ContextCompactPercent != 0 && c.Agent.ContextWarningPercent == 0) {
-		return fmt.Errorf("config: context percentages require warning below %d with automatic compaction, or 0 < warning < compact < 100 when compact is set", constants.ContextCompactPercent)
+	if err := validateContextPercents(c.Agent.ContextWarningPercent, c.Agent.ContextCompactPercent); err != nil {
+		return err
 	}
 	checks := []struct {
 		name     string
@@ -48,6 +46,9 @@ func (c AppConfig) Validate(logger *zap.Logger) error {
 			return fmt.Errorf("config: %s must not be negative", check.name)
 		}
 	}
+	if tokens := c.Agent.ToolResultMaxTokens; tokens != 0 && tokens < constants.ToolResultMinTokens {
+		return fmt.Errorf("config: agent.tool_result_max_tokens must be at least %d", constants.ToolResultMinTokens)
+	}
 	if err := errors.Join(validateUpdateChannel(c.UpdateChannel), validateTurnBudget(c.Agent), validateMCP(c.MCP.Servers), validateToolResultStrategies(c.Agent), validateWorkspaceReads(c.Workspace.Reads)); err != nil {
 		return err
 	}
@@ -57,6 +58,22 @@ func (c AppConfig) Validate(logger *zap.Logger) error {
 	warnMissingDir(logger, "skills.dir", c.Skills.Dir, def.Skills.Dir)
 	warnMissingDir(logger, "agents.dir", c.Agents.Dir, def.Agents.Dir)
 	warnMissingDir(logger, "toolbox.dir", c.Toolbox.Dir, def.Toolbox.Dir)
+	return nil
+}
+
+// validateContextPercents checks the percentages that are set; 0 is not set.
+func validateContextPercents(warning, compact int) error {
+	for _, field := range []struct {
+		name    string
+		percent int
+	}{{"warning", warning}, {"compact", compact}} {
+		if field.percent < 0 || field.percent > 99 {
+			return fmt.Errorf("config: agent.context_%s_percent is %d, allowed is 1 to 99; leave it out for automatic", field.name, field.percent)
+		}
+	}
+	if warning != 0 && compact != 0 && warning >= compact {
+		return fmt.Errorf("config: agent.context_warning_percent is %d, it must be below agent.context_compact_percent (%d); leave it out for automatic", warning, compact)
+	}
 	return nil
 }
 
