@@ -953,16 +953,16 @@ func TestAssistantAnswerIsIndentedUnderItsTurn(t *testing.T) {
 
 func TestRenderThinkingShowsElapsedAndInterrupt(t *testing.T) {
 	idle := renderThinking("◐", time.Time{}, time.Time{}, 60)
-	if ansi.Strip(idle) != "◐ thinking" {
-		t.Fatalf("thinking without a start time = %q", ansi.Strip(idle))
+	if ansi.Strip(idle) != "◐ working" {
+		t.Fatalf("working without a start time = %q", ansi.Strip(idle))
 	}
-	if !strings.HasPrefix(idle, ui.Invokr.Info.Render("◐ thinking")) {
-		t.Fatalf("thinking is not in the running color: %q", idle)
+	if !strings.HasPrefix(idle, ui.Invokr.Info.Render("◐ working")) {
+		t.Fatalf("working is not in the running color: %q", idle)
 	}
 	started := time.Now().Add(-1800 * time.Millisecond)
 	live := ansi.Strip(renderThinking("◐", started, started, 60))
 	if !strings.Contains(live, "1.8s · esc to interrupt") {
-		t.Fatalf("thinking = %q, want live elapsed and the interrupt hint", live)
+		t.Fatalf("working = %q, want live elapsed and the interrupt hint", live)
 	}
 }
 
@@ -976,8 +976,8 @@ func TestRenderThinkingNamesASilentServer(t *testing.T) {
 		t.Fatalf("silent turn = %q", silent)
 	}
 	recent := ansi.Strip(renderThinking("◐", started, time.Now().Add(-2*time.Second), 80))
-	if !strings.Contains(recent, "◐ thinking") {
-		t.Fatalf("turn with recent output = %q, want plain thinking", recent)
+	if !strings.Contains(recent, "◐ working") {
+		t.Fatalf("turn with recent output = %q, want plain working", recent)
 	}
 }
 

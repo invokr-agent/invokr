@@ -153,7 +153,7 @@ func renderResponseHeader(width int) string {
 }
 
 // silentServerAfter is how long a turn may go without any output before the
-// thinking line says the model server has not replied: long enough for a
+// working line says the model server has not replied: long enough for a
 // local model's prompt processing, short enough that a dead server is not
 // mistaken for a slow one.
 const silentServerAfter = 30 * time.Second
@@ -163,7 +163,7 @@ func renderThinking(frame string, since, heard time.Time, width int) string {
 		line := ui.Invokr.Warn.Render(frame + " waiting for the model server")
 		return wrapText(line+"   "+ui.Invokr.Muted.Render("no output for "+formatDuration(time.Since(heard))+" · esc to stop"), width)
 	}
-	return renderRunning(frame, "thinking", ui.Invokr.Info, since, width)
+	return renderRunning(frame, "working", ui.Invokr.Info, since, width)
 }
 
 // renderRunning is renderThinking's shape with a caller-chosen label and style,
