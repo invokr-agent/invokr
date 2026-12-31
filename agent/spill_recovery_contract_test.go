@@ -36,7 +36,7 @@ func TestSpillRecoveryExampleInvokesRegisteredRead(t *testing.T) {
 		t.Fatalf("example must use the paths schema: %s, %v", args, err)
 	}
 	caller := &tools.Caller{}
-	read_file.RegisterReadFileTool(caller, workspace.NewWorkspacePolicy(config.WorkspaceConfig{Root: root}))
+	read_file.RegisterReadFileTool(caller, workspace.NewWorkspacePolicy(config.WorkspaceConfig{Root: root}), config.AgentConfig{})
 	got, err := caller.HandleCall(context.Background(), &core.ToolCall{Name: "read", Arguments: args})
 	if err != nil || !strings.Contains(got, full) {
 		t.Fatalf("advertised example cannot recover the file: %q, %v", got, err)

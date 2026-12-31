@@ -209,7 +209,7 @@ func readPaths(call inference.ToolCall) []string {
 	if call.Name != readFileToolName {
 		return nil
 	}
-	paths, err := read_file.ReadPaths(&core.ToolCall{Name: call.Name, Arguments: json.RawMessage(call.Arguments)})
+	paths, err := read_file.ReadPaths(&core.ToolCall{Name: call.Name, Arguments: core.InnerArguments(call.Name, json.RawMessage(call.Arguments))})
 	if err != nil {
 		return nil
 	}

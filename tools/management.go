@@ -128,6 +128,7 @@ func (c *Caller) changeEnabled(ctx context.Context, id string, args tool_search.
 // ResolveToolCall resolves before target policy, quotas and execution bookkeeping.
 func (c *Caller) ResolveToolCall(ctx context.Context, call *core.ToolCall) (*core.ToolCall, error) {
 	available := func(name string) bool { return c.advertised(name) && toolInScope(ctx, name) }
+	call = c.unwrapped(call)
 	// Inline Python belongs in the sandboxed interpreter, which the model
 	// opts into; where there is none, the shell still runs it. A core
 	// code_interpreter is called directly: advising enable would loop, since
@@ -138,13 +139,27 @@ func (c *Caller) ResolveToolCall(ctx context.Context, call *core.ToolCall) (*cor
 		}
 		return nil, fmt.Errorf("inline Python runs in %[1]s, not the shell: enable it with {\"action\":\"enable\",\"names\":[\"%[1]s\"]}, then {\"action\":\"run\",\"name\":\"%[1]s\",\"arguments\":{\"code\":...}}; it reads the workspace, and output_files copy results back. A script or module (python3 x.py, python3 -m ...) still runs in the shell", constants.CodeInterpreterToolName)
 	}
-	call, err := tool_search.Resolve(call, available, c.protectedTool)
+	target, err := tool_search.Resolve(call, available, c.protectedTool)
 	if err != nil {
 		return nil, err
 	}
+	if target != call {
+		target = c.unwrapped(target)
+	}
 	// A shell line a native tool covers runs as that tool; only core tools,
 	// so managed sessions accept the rewritten call without tools.run.
-	return shell.Reroute(call, func(name string) bool { return available(name) && c.protectedTool(name) && c.registered(name) }), nil
+	return shell.Reroute(target, func(name string) bool { return available(name) && c.protectedTool(name) && c.registered(name) }), nil
+}
+
+// unwrapped leaves create_tool alone: the allowlist is checked against the name
+// in its definition as it was sent.
+func (c *Caller) unwrapped(call *core.ToolCall) *core.ToolCall {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if call.Name == "create_tool" {
+		return call
+	}
+	return core.UnwrapArguments(call, c.native[call.Name].spec.Parameters)
 }
 
 func (c *Caller) registered(name string) bool {

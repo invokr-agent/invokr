@@ -47,7 +47,7 @@ func (c *Client) retry(ctx context.Context, safeToRetry func() bool, call func(c
 		if errors.As(err, &veto) {
 			err = veto.err
 		}
-		return nil, normalizeProviderError(err)
+		return nil, c.markUnusedOpenAIKey(normalizeProviderError(err))
 	}
 	return resp, nil
 }

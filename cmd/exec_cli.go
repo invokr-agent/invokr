@@ -39,7 +39,7 @@ func NewExecCmd(services ServicesProvider, appConfig *config.AppConfig) *cobra.C
 	cmd := &cobra.Command{
 		Use:     "exec [prompt|-]",
 		Short:   "Run the agent non-interactively",
-		Long:    "The same agent as the TUI, without a terminal: one prompt in, one\nanswer out. The exit code is 0 unless the run fails or a tool call is\nrefused. Reads the prompt from the argument, or from\nstdin when it is '-' or absent.\n\nTool approvals auto-DENY here, because nobody is watching. Opt in per\ntier with --allow, or to everything with --allow-all; neither combines\nwith --mode.\n\n--resume <id>/--last continue a stored session, spelled the same as on\nthe interactive agent.",
+		Long:    "The same agent as the TUI, without a terminal: one prompt in, one\nanswer out. Exit code 0 is a run that answered; 1 is an error or a refused\ntool call; 3 is a run that did not finish — a budget limit (turns, tokens,\ncost, time), a tool call it kept repeating, no answer at all, or the server\nkept rejecting its tool calls. Its text is printed first and the reason goes\nto stderr. Two exceptions: with --output-schema a cut-off answer that is not\nvalid JSON ends with 1, and in a piped run a refused call alone leaves the\ncode at 0. Reads the prompt from the argument, or from stdin when it is '-' or absent.\n\nTool approvals auto-DENY here, because nobody is watching. Opt in per\ntier with --allow, or to everything with --allow-all; neither combines\nwith --mode.\n\n--resume <id>/--last continue a stored session, spelled the same as on\nthe interactive agent.",
 		Example: "  invokr exec \"list the failing tests\"\n  git diff | invokr exec -                       # prompt on stdin\n  invokr exec --json \"...\" | jq .                # JSONL event ledger\n  invokr exec --allow read-only \"...\"            # let it read the workspace\n  invokr exec --allow tests \"why does go test fail?\"  # and run the tests\n  invokr exec --last \"and now write the fix\"     # continue the last session",
 		GroupID: groupRun,
 		Args:    cobra.MaximumNArgs(1),
@@ -188,7 +188,9 @@ func runExecPrompt(ctx context.Context, s runtime.Services, out io.Writer, errOu
 	if n > 0 {
 		return fmt.Errorf("%d tool call(s) refused", n)
 	}
-	return nil
+	// A run that stopped at a limit, or never answered, printed its text but
+	// did not finish: the caller cannot tell that from the answer alone.
+	return turn.UnfinishedRun(resp.StopReason)
 }
 
 // withoutDenied leaves out the refusals the progress trace already printed.

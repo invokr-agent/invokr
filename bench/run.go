@@ -27,6 +27,12 @@ func execRun(opts options, home, workspace, prompt string) ([]map[string]any, st
 	timer := time.AfterFunc(opts.timeout, func() { _ = cmd.Process.Kill() })
 	err := cmd.Run()
 	timer.Stop()
+	// Exit code 3 means the run stopped early (a budget spent, a loop guard, a
+	// server that refused every call); its ledger is still complete, and the
+	// task's own check.sh scores the workspace, so the run is scored too.
+	if failed, ok := err.(*exec.ExitError); ok && failed.ExitCode() == 3 {
+		err = nil
+	}
 	events, perr := parseEvents(stdout.String())
 	if perr != nil && err == nil {
 		err = perr

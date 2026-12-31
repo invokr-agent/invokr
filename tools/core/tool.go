@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/invokr-agent/invokr/capability/approval"
+	"github.com/invokr-agent/invokr/constants"
 	"strings"
 )
 
@@ -109,6 +110,30 @@ func EnforceApproval(ctx context.Context, approver approval.Approver, spec ToolS
 	}
 	_, err := approver.RequestApproval(ctx, *decision.Request)
 	return err
+}
+
+// PlanFiles completes draft for a tool that reads the files it is about to change.
+// That tells the model about them before anyone is asked, so a standing denial of
+// req stops it first. matched names the files whose present text decides the
+// outcome: even a success confirms a guess, so a denial of reading them does too.
+func PlanFiles[A any](ctx context.Context, req approval.Request, matched []string, draft A, plan func(A) (A, error)) (A, error) {
+	if err := approval.CheckDenied(ctx, req); err != nil {
+		return draft, err
+	}
+	if len(matched) > 0 && ReadDenied(ctx, matched...) {
+		return draft, fmt.Errorf("%s: this change depends on the current text of a file that may not be read, so it is refused", req.Subject)
+	}
+	planned, err := plan(draft)
+	if err != nil {
+		return draft, err
+	}
+	return planned, nil
+}
+
+// ReadDenied reports a standing denial for reading any of paths, given by
+// their rule names.
+func ReadDenied(ctx context.Context, paths ...string) bool {
+	return approval.CheckDenied(ctx, approval.Request{Tool: "read", Tier: constants.ApprovalPolicyAuto, Paths: paths, Subject: strings.Join(paths, " ")}) != nil
 }
 
 func missingApproverError(spec ToolSpec, req approval.Request) error {

@@ -1,8 +1,11 @@
 package clients
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -54,5 +57,58 @@ func TestDescribeError(t *testing.T) {
 	}
 	if DescribeError(nil) != "" {
 		t.Error("nil error must describe as empty")
+	}
+}
+
+// A server that wants a key gets none from OPENAI_API_KEY, so the error says why
+// and which setting to use. It stays quiet when that is not the reason.
+func TestDescribeErrorNamesTheUnusedOpenAIKey(t *testing.T) {
+	status := http.StatusUnauthorized
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(`{"error":{"message":"who are you"}}`))
+	}))
+	defer server.Close()
+	table := func(p RouterProvider) *Client {
+		return NewRouterClient(RouterSpec{Providers: map[string]RouterProvider{"p": p},
+			Profiles: map[string]RouterProfile{"p": {Provider: "p", Model: "m"}}}, 0, 0)
+	}
+	for _, tc := range []struct {
+		name, openaiKey, ownKey string
+		status                  int
+		client                  func() *Client
+		hint                    bool
+	}{
+		{"401", "sk-o", "", 401, func() *Client { return NewClient(server.URL) }, true},
+		{"403", "sk-o", "", 403, func() *Client { return NewClient(server.URL) }, true},
+		{"500", "sk-o", "", 500, func() *Client { return NewClient(server.URL) }, false},
+		{"no OPENAI_API_KEY", "", "", 401, func() *Client { return NewClient(server.URL) }, false},
+		{"a key was sent", "sk-o", "", 401, func() *Client { return NewClientWithSettings(server.URL, "mine", 0, 0) }, false},
+		{"own key is set", "sk-o", "mine", 401, func() *Client { return NewClient(server.URL) }, false},
+		{"table entry", "sk-o", "", 401, func() *Client { return table(RouterProvider{Type: compatProviderType, BaseURL: server.URL}) }, true},
+		{"table entry with a key", "sk-o", "", 401, func() *Client {
+			return table(RouterProvider{Type: compatProviderType, BaseURL: server.URL, APIKey: "mine"})
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("OPENAI_API_KEY", tc.openaiKey)
+			t.Setenv("INVOKR_PROVIDER_API_KEY", tc.ownKey)
+			status = tc.status
+			client := tc.client()
+			defer func() { _ = client.Close() }()
+			_, listErr := client.ListModels(context.Background())
+			_, chatErr := client.Completion(context.Background(), inference.Request{Model: "m", Messages: []inference.Message{inference.UserMessage("hi")}})
+			for call, err := range map[string]error{"list": listErr, "chat": chatErr} {
+				got := DescribeError(err)
+				if err == nil || strings.Contains(got, "sk-o") || !strings.Contains(got, fmt.Sprintf("HTTP %d", tc.status)) {
+					t.Errorf("%s: %v described as %q", call, err, got)
+				}
+				for _, want := range []string{"OPENAI_API_KEY is only used for OpenAI's own address", "INVOKR_PROVIDER_API_KEY", "`invokr provider`"} {
+					if (tc.hint || want == "`invokr provider`" && tc.status == 401) != strings.Contains(got, want) {
+						t.Errorf("%s: %q in %q, want %v", call, want, got, tc.hint)
+					}
+				}
+			}
+		})
 	}
 }

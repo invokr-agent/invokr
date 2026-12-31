@@ -138,7 +138,7 @@ func TestCompleteGivesUpAfterParseRecoveryBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(output.content, "site/index.html") || output.syntheticFailure || output.parseRecovered {
+	if !strings.Contains(output.content, "site/index.html") || output.syntheticFailure || output.parseRecovered || !output.gaveUp {
 		t.Fatalf("output = %#v", output)
 	}
 	last := provider.requests[len(provider.requests)-1]

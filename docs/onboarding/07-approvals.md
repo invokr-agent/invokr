@@ -8,7 +8,11 @@ Package: `capability/approval/`. agents/adr 0007 (session approval modes).
 `RequestApproval(ctx, Request)` and blocks; a frontend receives the `Pending`
 from `broker.Requests()` and calls `Decide(Decision)`. A denial comes back as
 the typed `*approval.DeniedError` (classify with `errors.As`, never by
-message). Context cancellation unblocks the requester.
+message). Context cancellation unblocks the requester. Shell, git and
+code_interpreter commands do not charge the wait to their execution timeout:
+it starts when the program starts, so a question can stay open as long as
+the turn runs and a late yes still runs the command. Toolbox tools still
+count the question against their call limit.
 
 `Request` carries `ID` (uuid), `Tool`, `Reason` (why approval is needed),
 `Tier` (policy tier string), `Summary`, `Details` (multi-line, rendered in the

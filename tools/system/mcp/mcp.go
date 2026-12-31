@@ -95,8 +95,15 @@ func registerServerTools(registrar core.NativeRegistrar, name string, server con
 	}
 }
 
+// ToolNamePrefix names the tools one server's registration owns. A server
+// answers on its own clock, so code outside this package can accept the prefix
+// but never the individual tool names.
+func ToolNamePrefix(serverName string) string {
+	return "mcp_" + safeName(serverName) + "_"
+}
+
 func dynamicTool(serverName string, server config.MCPServerConfig, tool mcpTool, approver approval.Approver) core.DynamicNativeTool {
-	name := "mcp_" + safeName(serverName) + "_" + safeName(tool.Name)
+	name := ToolNamePrefix(serverName) + safeName(tool.Name)
 	schema := tool.InputSchema
 	if len(schema) == 0 {
 		schema = map[string]any{"type": "object", "additionalProperties": true}
@@ -473,7 +480,7 @@ func filterTools(tools []mcpTool, server config.MCPServerConfig) []mcpTool {
 func registerErrorTool(registrar core.NativeRegistrar, server string, loadErr error) {
 	core.Register(registrar, core.Tool[map[string]any]{
 		Spec: core.ToolSpec{
-			Name: "mcp_" + safeName(server) + "_error", Description: "Reports MCP server load failure.",
+			Name: ToolNamePrefix(server) + "error", Description: "Reports MCP server load failure.",
 			Parameters: map[string]any{"type": "object", "additionalProperties": false},
 			Metadata:   core.NativeMetadata("mcp", []string{"mcp_tool"}, constants.ApprovalPolicyAuto, core.ToolCapabilities{}),
 		},

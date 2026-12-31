@@ -69,8 +69,12 @@ func TestRun_OKRecordsStatus(t *testing.T) {
 	job := addRunJob(t, store, "deny")
 	session := &fakeSession{resp: turn.AgentResponse{Message: "hello"}}
 
-	if err := jobs.Run(context.Background(), session, approval.NewBroker(), store, job, jobs.RunOptions{}); err != nil {
+	answer, err := jobs.Run(context.Background(), session, approval.NewBroker(), store, job, jobs.RunOptions{})
+	if err != nil {
 		t.Fatalf("Run returned error: %v", err)
+	}
+	if answer != "hello" {
+		t.Fatalf("Run returned answer %q, want the model's answer", answer)
 	}
 	if got := lastStatus(t, store); got != "ok" {
 		t.Fatalf("expected LastStatus=ok, got %q", got)
@@ -82,7 +86,7 @@ func TestRun_SendErrorRecordsTruncatedStatus(t *testing.T) {
 	job := addRunJob(t, store, "deny")
 	session := &fakeSession{err: errors.New(strings.Repeat("界", 300))}
 
-	if err := jobs.Run(context.Background(), session, approval.NewBroker(), store, job, jobs.RunOptions{}); err == nil {
+	if _, err := jobs.Run(context.Background(), session, approval.NewBroker(), store, job, jobs.RunOptions{}); err == nil {
 		t.Fatal("expected Run to return the send error")
 	}
 	status := lastStatus(t, store)
@@ -101,7 +105,7 @@ func TestRun_FailOnToolError(t *testing.T) {
 		ToolFailures: []turn.ToolOutcome{{Tool: "shell", Kind: turn.OutcomeKindError, Detail: "boom"}},
 	}}
 
-	err := jobs.Run(context.Background(), session, approval.NewBroker(), store, job, jobs.RunOptions{FailOnToolError: true})
+	_, err := jobs.Run(context.Background(), session, approval.NewBroker(), store, job, jobs.RunOptions{FailOnToolError: true})
 	if err == nil {
 		t.Fatal("expected Run to fail when FailOnToolError is set and failures exist")
 	}
@@ -117,7 +121,7 @@ func TestRun_DenialRecordedWithoutFailOnToolError(t *testing.T) {
 		ToolFailures: []turn.ToolOutcome{{Tool: "shell", Kind: turn.OutcomeKindDenied, Detail: "job policy deny"}},
 	}}
 
-	if err := jobs.Run(context.Background(), session, approval.NewBroker(), store, job, jobs.RunOptions{}); err == nil {
+	if _, err := jobs.Run(context.Background(), session, approval.NewBroker(), store, job, jobs.RunOptions{}); err == nil {
 		t.Fatal("expected unattended tool denial to fail the job")
 	}
 	if got := lastStatus(t, store); got != "denied: shell: job policy deny" {
@@ -135,7 +139,7 @@ func TestRun_DrainsApprovalsPerPolicy(t *testing.T) {
 		broker := approval.NewBroker()
 		session := &fakeSession{approve: true, broker: broker}
 
-		if err := jobs.Run(context.Background(), session, broker, store, job, jobs.RunOptions{}); err != nil {
+		if _, err := jobs.Run(context.Background(), session, broker, store, job, jobs.RunOptions{}); err != nil {
 			t.Fatalf("Run(%s) returned error: %v", policy, err)
 		}
 		if session.decided == nil {
@@ -144,5 +148,71 @@ func TestRun_DrainsApprovalsPerPolicy(t *testing.T) {
 		if session.decided.Approved != want {
 			t.Fatalf("Run(%s): approved=%v, want %v", policy, session.decided.Approved, want)
 		}
+	}
+}
+
+// A run cut off by a budget limit is not a completion. Its status says why
+// it stopped, its text still comes back for the caller to print, and the
+// error is not the chained turn.RunUnfinished: `jobs run` keeps exit code 1
+// where `exec` would return 3.
+func TestRun_UnfinishedRunReturnsAnswerAndRecordsStatus(t *testing.T) {
+	store := newRunStore(t)
+	job := addRunJob(t, store, "deny")
+	session := &fakeSession{resp: turn.AgentResponse{Message: "three open issues", StopReason: "step_limit"}}
+
+	answer, err := jobs.Run(context.Background(), session, approval.NewBroker(), store, job, jobs.RunOptions{})
+	if err == nil {
+		t.Fatal("expected a cut-off run to fail")
+	}
+	if !strings.Contains(err.Error(), "run not finished: step_limit") {
+		t.Fatalf("error = %v, want it to name the stop reason", err)
+	}
+	var unfinished *turn.RunUnfinished
+	if errors.As(err, &unfinished) {
+		t.Fatal("Run leaked turn.RunUnfinished, which main turns into exit code 3")
+	}
+	if answer != "three open issues" {
+		t.Fatalf("answer = %q, want the text the run has", answer)
+	}
+	if got := lastStatus(t, store); got != "error: run not finished: step_limit" {
+		t.Fatalf("LastStatus = %q, want the stop reason", got)
+	}
+}
+
+// A refused call explains the run better than the budget that stopped it.
+func TestRun_DenialReportedBeforeStopReason(t *testing.T) {
+	store := newRunStore(t)
+	job := addRunJob(t, store, "deny")
+	session := &fakeSession{resp: turn.AgentResponse{
+		Message:      "partial",
+		StopReason:   "step_limit",
+		ToolFailures: []turn.ToolOutcome{{Tool: "shell", Kind: turn.OutcomeKindDenied, Detail: "job policy deny"}},
+	}}
+
+	answer, err := jobs.Run(context.Background(), session, approval.NewBroker(), store, job, jobs.RunOptions{})
+	if err == nil {
+		t.Fatal("expected a refused call to fail the job")
+	}
+	if got := lastStatus(t, store); got != "denied: shell: job policy deny" {
+		t.Fatalf("LastStatus = %q, want the denial, not the stop reason", got)
+	}
+	if answer != "partial" {
+		t.Fatalf("answer = %q, want the text the run has", answer)
+	}
+}
+
+// A run with no answer gives the caller nothing to print; in practice the
+// runner substitutes a canned sentence and marks the stop reason instead.
+func TestRun_EmptyAnswerIsEmpty(t *testing.T) {
+	store := newRunStore(t)
+	job := addRunJob(t, store, "deny")
+	session := &fakeSession{resp: turn.AgentResponse{}}
+
+	answer, err := jobs.Run(context.Background(), session, approval.NewBroker(), store, job, jobs.RunOptions{})
+	if err != nil {
+		t.Fatalf("Run returned error: %v", err)
+	}
+	if answer != "" {
+		t.Fatalf("answer = %q, want nothing to print", answer)
 	}
 }

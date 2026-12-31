@@ -49,9 +49,12 @@ func TestRunJob_OK(t *testing.T) {
 	job := addTestJob(t, store)
 	app := newTestApp(t, srv.URL())
 
-	err := jobrun.RunJob(context.Background(), app, store, job, noopLogger(t), false)
+	answer, err := jobrun.RunJob(context.Background(), app, store, job, noopLogger(t), false)
 	if err != nil {
 		t.Fatalf("RunJob returned error: %v", err)
+	}
+	if answer != "hello" {
+		t.Fatalf("answer = %q, want the scripted reply", answer)
 	}
 
 	got, err := store.GetByName(context.Background(), "test-job")
@@ -74,7 +77,7 @@ func TestRunJob_ErrorStep(t *testing.T) {
 	job := addTestJob(t, store)
 	app := newTestApp(t, srv.URL())
 
-	err := jobrun.RunJob(context.Background(), app, store, job, noopLogger(t), false)
+	_, err := jobrun.RunJob(context.Background(), app, store, job, noopLogger(t), false)
 	if err == nil {
 		t.Fatal("expected RunJob to return error on 500 step")
 	}
@@ -97,7 +100,7 @@ func TestRunJob_CancelledContextRecordsError(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	err := jobrun.RunJob(ctx, newTestApp(t, "http://127.0.0.1"), store, job, noopLogger(t), false)
+	_, err := jobrun.RunJob(ctx, newTestApp(t, "http://127.0.0.1"), store, job, noopLogger(t), false)
 	if err == nil {
 		t.Fatal("expected RunJob to return context cancellation error")
 	}
@@ -117,7 +120,7 @@ func TestRunJob_BootstrapFailureRecordsError(t *testing.T) {
 	app := newTestApp(t, "http://127.0.0.1")
 	app.Log.Format = "invalid"
 
-	err := jobrun.RunJob(context.Background(), app, store, job, noopLogger(t), false)
+	_, err := jobrun.RunJob(context.Background(), app, store, job, noopLogger(t), false)
 	if err == nil {
 		t.Fatal("expected RunJob to return bootstrap error")
 	}
@@ -144,7 +147,7 @@ func TestRunJob_FailOnToolError(t *testing.T) {
 	job := addTestJob(t, store)
 	app := newTestApp(t, srv.URL())
 
-	err := jobrun.RunJob(context.Background(), app, store, job, noopLogger(t), true)
+	_, err := jobrun.RunJob(context.Background(), app, store, job, noopLogger(t), true)
 	if err == nil {
 		t.Fatal("expected RunJob to return error when failOnToolError=true and tool failures present")
 	}

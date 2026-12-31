@@ -73,6 +73,8 @@ func isToolEvent(ev events.Event) bool {
 		return ev.Usage != nil
 	case events.EventToolStarted, events.EventToolCompleted, events.EventToolFailed, events.EventToolProgress:
 		return ev.Tool != nil
+	case events.EventAudit:
+		return ev.Audit != nil && ev.Audit.Change != nil
 	default:
 		return false
 	}

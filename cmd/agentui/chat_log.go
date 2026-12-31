@@ -50,8 +50,9 @@ type message struct {
 	// line so ordinary edits are visible without an approval prompt.
 	toolDiff string
 	// editFile is an applied edit's whole file before and after, so its diff
-	// numbers lines by their place in the file. Empty when it could not be
-	// rebuilt; the diff then falls back to the patch fragments.
+	// numbers lines by their place in the file: as the tool reported it, or else
+	// rebuilt from the call. Empty when that failed too; the diff then falls back
+	// to the patch fragments.
 	editFile patchSection
 	// toolOutput is the recorded result as the model saw it (capped upstream).
 	// Per-tool renderers show a tail of it collapsed, all of it expanded.
@@ -159,6 +160,10 @@ func (c *chatLog) ApplyEvent(ev events.Event) {
 	if c.applyAssistantDelta(ev) || c.applyTextEvent(ev) {
 		return
 	}
+	if ev.Type == events.EventAudit {
+		c.setFileChange(ev.Audit)
+		return
+	}
 	if ev.Tool == nil {
 		return
 	}
@@ -200,6 +205,17 @@ func (c *chatLog) ApplyEvent(ev events.Event) {
 	}
 }
 
+// setFileChange keeps what a running edit really did to its file, for the diff
+// of the settled block.
+func (c *chatLog) setFileChange(audit *events.AuditPayload) {
+	if audit == nil || audit.Change == nil || len(audit.Paths) == 0 {
+		return
+	}
+	if i := c.findToolMessage(audit.Change.CallID); i >= 0 {
+		c.messages[i].editFile = patchSection{path: audit.Paths[0], before: audit.Change.Before, after: audit.Change.After}
+	}
+}
+
 // setToolProgress matches call IDs, falling back to names for legacy events.
 func (c *chatLog) setToolProgress(t events.ToolPayload) {
 	for i := len(c.messages) - 1; i >= 0; i-- {
@@ -233,9 +249,13 @@ func (c *chatLog) finishToolMessage(t events.ToolPayload, failed bool) int {
 		// A flagged result may not have applied, so it gets no diff.
 		msg.toolDiff = cmp.Or(appliedPatchDiff(msg.toolName, msg.toolArgs),
 			editedFileDiff(msg.toolName, msg.toolArgs))
-		// The approved before/after, when there was one, is the whole truth:
-		// a full-file write cannot be undone back to its old text afterwards.
-		msg.editFile = cmp.Or(msg.editFile, editedFile(msg.toolName, msg.toolArgs))
+		// The reported or approved before/after, when there was one, is the whole
+		// truth: a full-file write cannot be undone back to its old text afterwards.
+		if msg.toolDiff != "" {
+			msg.editFile = cmp.Or(msg.editFile, editedFile(msg.toolName, msg.toolArgs))
+		}
+	} else {
+		msg.editFile = patchSection{}
 	}
 	if idx < 0 {
 		// No running block to update (e.g. event arrived out of order); append one.

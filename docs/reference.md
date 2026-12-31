@@ -24,7 +24,7 @@ invokr exec "prompt"         # one-shot, non-interactive; --json emits a JSONL l
 invokr exec --last "prompt"  # continue the most recent session (or --resume <id>)
 invokr sessions              # history view; search/show/rm to drill in, --json to script it
 invokr acp                   # run the agent as an ACP agent over stdio (editor or agent-relay)
-invokr jobs                  # scheduled-job store: add/list/rm/purge/run (add takes --allow <tier>)
+invokr jobs                  # scheduled-job store: add/list/rm/purge/run (add takes --allow <tier>; run prints the answer on stdout, errors on stderr)
 invokr index                 # build the retrieval tool's workspace index; `index status` reports it
 invokr doctor                # diagnose provider, model, sandbox, interpreters, MCP
 invokr provider              # list/install verified model-provider binaries; set-key stores credentials
@@ -32,6 +32,26 @@ invokr config                # print effective config (secrets redacted); profil
 invokr version               # same as --version
 invokr setup                 # first-run configuration
 ```
+
+## Exec exit codes
+
+`invokr exec` prints the answer it has, then ends with one of three codes:
+
+- `0` — the run ended on the model's own answer.
+- `1` — an error, or a tool call was refused.
+- `3` — the run did not finish: it stopped at a budget limit (turns, tokens,
+  cost, time), kept repeating the same tool call until the loop guard stopped
+  it, gave no answer, or the server kept rejecting its tool calls. The text
+  still goes to stdout, and one line goes to stderr, for example
+  `Error: run not finished: step_limit`.
+
+A run that was cut off and also had a refused call keeps `1`. Two exceptions
+of their own: with `--output-schema`, a cut-off answer that is not valid JSON
+ends with `1`; in a piped run, a refused call on its own leaves the exit code
+at `0`. `--json` output is unchanged: its `thread.completed` line already
+carries `stop_reason`. A piped run (`printf 'a\nb\n' | invokr`) works on
+every prompt, and if one of them did not finish the exit code at the end is
+`3`.
 
 ## Exec JSONL ledger
 
@@ -56,7 +76,11 @@ with `--allow <tier>` (repeatable; `--allow read-only` covers the read-only
 tiers) or `--allow-all` (approves everything — unattended arbitrary tool
 execution). Neither combines with `--mode`. A refused call is reported once,
 with the flag that allows it, and the run exits non-zero. `jobs add` takes the same
-`--allow <tier>`/`--allow-all` flags.
+`--allow <tier>`/`--allow-all` flags. A word that is no permission stops `exec`
+before the model is asked, naming the permissions that exist: the short names
+(`read-only`, `tests`, `write`, `network`), the long tier names behind them
+(`code_execution`, `read_workspace`, `artifact_write`, …) and the permissions
+the loaded tools — including installed toolbox tools — request.
 
 In the TUI, `@` and tab attach a file; an image is attached as
 `[image 1: name, size]`, as is one whose path you paste or drop, or one you
@@ -69,6 +93,7 @@ log and `/ps stop <n>` ends one.
 In the TUI, batched approvals collect in one panel. Keys:
 `y` yes, `a` always, `n` no, `v` details, `Y` yes all, `N`/`esc` no all.
 `a` stores a standing grant for 24 hours in this project, so it also covers later calls.
+For a file change it covers that one file and is not offered for a patch of several.
 `↑/↓` move between requests. A key decides only 0.3 s after a change of the panel or another key, and 1 s after typed text. Shift+Tab cycles Manual → Auto → Plan; `/mode manual|auto|plan`
 selects one directly (`/approvals` is an alias). Auto approves workspace edits
 and confined execution. Plan permits inspection and verification with read-only
@@ -93,7 +118,9 @@ Common environment overrides:
 
 - `INVOKR_BASE_URL=http://localhost:8080`
 - `INVOKR_MODEL=<model>` (unset: the first model the server lists)
-- `INVOKR_PROVIDER_API_KEY=...` or `OPENAI_API_KEY=...`
+- `INVOKR_PROVIDER_API_KEY=...`
+- `OPENAI_API_KEY=...` (used only when the configured address is `https://api.openai.com` or a regional host such as `https://eu.api.openai.com`, any path)
+- Key order: the first that matches, `INVOKR_PROVIDER_API_KEY`, then `OPENAI_API_KEY` when the address is OpenAI's own host, then `provider.api_key` - and it goes to that main address only, never to a router table entry that names a different address
 - `INVOKR_MEMORY_DIR=/path/to/markdown-memory`
 - `INVOKR_TOOLBOX_DIR=/path/to/toolbox`
 - `INVOKR_TOOLBOX_ISOLATE_ENV=true`
@@ -114,13 +141,18 @@ Common environment overrides:
   optional tools to the protected core, so their full schemas ship from the
   first turn and the model calls them directly, with no `tools` enable/run
   step. They cannot be disabled in-session.
-- `INVOKR_TOOLS=read_file,apply_patch,shell` (or `--tools`): advertise only
+- `INVOKR_TOOLS=read,apply_patch,shell` (or `--tools`): advertise only
   these tools to the model. Everything is still registered and loaded; a
   narrower list just cuts tool-selection dilution, which small models are
   sensitive to. Unset advertises every tool, but only the core set (`shell`,
-  `read_file`, `edit`, `file_search`, `git_read`, `tool_search`, `todo`)
+  `read`, `edit`, `file_search`, `git_read`, `tool_search`, `todo`)
   ships its full schema each turn; the rest is listed by name and loads on
   `tool_search` or its first call. A set allowlist ships every named schema.
+  A `--tools` name that is no tool (presets `minimal` and `none` and the
+  `mcp_<server>_<tool>` names a configured MCP server will register are
+  accepted) stops the command before any request reaches the model server;
+  names coming from `config.json` or `INVOKR_TOOLS` are not checked, since
+  they may describe tools installed on another machine.
 - `INVOKR_TODO_DISABLED=true`: omit the `todo` tool and its planning rule.
 
 Runtime config is centralized in `config.AppConfig`.
@@ -248,7 +280,7 @@ description: Read-only reviewer.
 model: qwen3-coder      # optional; inherits parent model if omitted
 max_turns: 4            # optional
 tools:                  # optional allowlist; omit for the full tool set
-  - read_file
+  - read
   - file_search
 ---
 You are a code reviewer. Only read files; never modify them.

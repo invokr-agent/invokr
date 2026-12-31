@@ -336,7 +336,7 @@ func (r *Runner) run(ctx context.Context, req RunRequest) (turnpkg.AgentResponse
 			r.logTurnFailed(ctx, turn, turnStarted, err)
 			return r.failedResponse(ctx, req, state), err
 		}
-		result.answer = r.answerOrFallback(result, turn, modelTurn.Completion)
+		result.answer, result.stopReason = r.answerOrFallback(result, turn, modelTurn.Completion)
 		r.recordTurn(&state, &result, modelTurn, nextMessages)
 		if response, finished := r.finishOrRetry(ctx, req, result, modelTurn.Completion.streamed, &state, started, turn); finished {
 			return response, nil
@@ -871,13 +871,13 @@ func (r *Runner) applyPendingModel() {
 	r.pendingModel.CompareAndSwap(p, nil)
 }
 
-func (r *Runner) answerOrFallback(result turnResult, turn int, completion completionOutput) string {
+func (r *Runner) answerOrFallback(result turnResult, turn int, completion completionOutput) (string, string) {
 	if !result.done || result.answer != "" || result.toolCallCount != 0 {
-		return result.answer
+		return result.answer, result.stopReason
 	}
 	reason := emptyAnswerReason(turn, r.settings.MaxTurns, completion.finishReason)
 	r.logger.Warn("model returned empty response after retry", zap.Int("turn", turn), zap.String("reason", reason))
-	return fmt.Sprintf(constants.EmptyModelResponseFormat, reason)
+	return fmt.Sprintf(constants.EmptyModelResponseFormat, reason), stopReasonNoAnswer
 }
 
 // emptyAnswerReason distinguishes a blank final caused by the turn budget
@@ -1025,12 +1025,17 @@ func (r *Runner) gracefulExhaustion(ctx context.Context, req RunRequest, state r
 	return resp, nil
 }
 
-// Stop reasons for a run that ended on a budget rather than on its own answer.
+// Stop reasons for a run that ended other than on the model's own answer:
+// a budget spent, or no answer at all.
 const (
 	stopReasonStepLimit  = "step_limit"
 	stopReasonRepeatLoop = "repeat_loop"
 	stopReasonTimeBudget = "time_budget"
 	stopReasonBudget     = "budget_exhausted"
+	// stopReasonNoAnswer marks a run whose model returned no answer at all: the
+	// canned apology line reads like a real reply, so the ledger has to say it
+	// is not.
+	stopReasonNoAnswer = "no_answer"
 	// stopReasonProviderError marks a run the provider ended for us: the
 	// canned give-up answer reads exactly like a real one, so the ledger has
 	// to say it was not (#539, ADR 0001).

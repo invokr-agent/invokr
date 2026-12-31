@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/invokr-agent/invokr/clients"
 	"github.com/invokr-agent/invokr/config"
 )
 
@@ -83,6 +84,68 @@ func TestCheckProviderAndModel(t *testing.T) {
 	missing := checkModel("other-model", ids)
 	if missing.status != "fail" || missing.remedy == "" {
 		t.Fatalf("expected missing model to fail with a remedy, got %+v", missing)
+	}
+}
+
+// TestDoctorOmitsForeignOpenAIKey: doctor probes a local server, and a key exported
+// for OpenAI's own host must not ride along on that probe.
+func TestDoctorOmitsForeignOpenAIKey(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "sk-from-openai")
+	status := http.StatusOK
+	var seen []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Header.Get("Authorization"))
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(`{"data":[{"id":"local-model"}]}`))
+	}))
+	defer server.Close()
+
+	if _, res := checkProvider(context.Background(), config.ProviderConfig{BaseURL: server.URL + "/v1"}); res.status != "ok" {
+		t.Fatalf("expected ok, got %+v", res)
+	}
+	status = http.StatusUnauthorized
+	if _, res := checkProvider(context.Background(), config.ProviderConfig{BaseURL: server.URL + "/v1"}); res.remedy != clients.UnusedOpenAIKeyHint {
+		t.Errorf("remedy = %q, want why no key was sent", res.remedy)
+	}
+	if len(seen) == 0 {
+		t.Fatalf("the probe never reached the server")
+	}
+	for _, header := range seen {
+		if header != "" {
+			t.Errorf("probe of a non-OpenAI server carried %q, want no credential", header)
+		}
+	}
+}
+
+// TestDoctorCarriesProviderFileKey: doctor probes the configured server, and
+// provider.api_key names that server, so its probe must carry that credential -
+// a probe that sends no key at all passes today and fails against a server that
+// requires one.
+func TestDoctorCarriesProviderFileKey(t *testing.T) {
+	t.Setenv("INVOKR_PROVIDER_API_KEY", "")
+	t.Setenv("OPENAI_API_KEY", "")
+	var seen []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Header.Get("Authorization"))
+		if r.Header.Get("Authorization") != "Bearer file-key" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":"no credential"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[{"id":"local-model"}]}`))
+	}))
+	defer server.Close()
+
+	if _, res := checkProvider(context.Background(), config.ProviderConfig{BaseURL: server.URL + "/v1", APIKey: "file-key"}); res.status != "ok" {
+		t.Fatalf("expected ok, got %+v", res)
+	}
+	if len(seen) == 0 {
+		t.Fatalf("the probe never reached the server")
+	}
+	for _, header := range seen {
+		if header != "Bearer file-key" {
+			t.Errorf("probe carried %q, want %q", header, "Bearer file-key")
+		}
 	}
 }
 

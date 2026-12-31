@@ -776,20 +776,42 @@ func grantPattern(req approval.Request) (string, error) {
 	// A tool that names its own grant pattern (an outside-read directory, a
 	// push of one branch) is grantable even when it publishes.
 	if req.GrantPattern != "" && !req.Protected {
+		if req.GrantPattern == req.Subject && strings.Contains(req.Subject, "*") {
+			return "", errors.New("a * in a name would allow other names too; approve once with y")
+		}
 		return req.GrantPattern, nil
 	}
 	if req.PolicyChecked && (req.Protected || req.Publishes) {
 		return "", errors.New("this operation requires one-time approval; approve with y")
 	}
 	if req.Outside {
-		return "", errors.New("too broad to grant (the root or home directory); approve once with y")
+		return "", errors.New("too broad to grant (the root or home directory, or a folder with * in its name); approve once with y")
 	}
-	// A path is matched whole, so "always" grants that file: the command
-	// pattern ("README.md *") would never match it.
-	if paths := strings.Fields(req.Subject); req.SubjectIsPathList && len(paths) == 1 {
-		return paths[0], nil
+	if req.SubjectIsPathList {
+		return filePattern(req)
 	}
 	return derivedPattern(req)
+}
+
+// filePattern grants the one file the request shows. A pattern made of words, as
+// for a command, would cover other files whose path begins the same.
+func filePattern(req approval.Request) (string, error) {
+	path := req.Subject
+	if req.SubjectIsPathList {
+		paths := req.Paths
+		if len(paths) == 0 {
+			paths = strings.Fields(req.Subject)
+		}
+		if len(paths) != 1 {
+			return "", errors.New("\"always\" covers one file and this changes several; approve once with y")
+		}
+		path = paths[0]
+	}
+	pattern, ok := approval.ExactPattern(path)
+	if !ok {
+		return "", errors.New("a grant can't store this file name (it is very short or holds something like * & $ .. or non-ASCII text); approve once with y")
+	}
+	return pattern, nil
 }
 
 func derivedPattern(req approval.Request) (string, error) {
@@ -800,7 +822,10 @@ func derivedPattern(req approval.Request) (string, error) {
 		}
 		return pattern, nil
 	}
-	if !req.SubjectIsPathList && approval.Compound(req.Subject) {
+	if len(req.Paths) > 0 {
+		return filePattern(req)
+	}
+	if approval.Compound(req.Subject) {
 		return "", errors.New("a chained or piped command can't be always-allowed; approve once with y")
 	}
 	if !ok {
@@ -1295,7 +1320,7 @@ func (m *model) contextStatus(width int) string {
 	if m.resumed && m.usage.LatestPromptTokens == 0 {
 		return ui.Invokr.Muted.Render("ctx ? / " + formatTokensCompact(m.usage.ContextWindowTokens))
 	}
-	return renderContextStatus(m.usage, width, compactionThreshold(m.session, m.usage.ContextWindowTokens))
+	return renderContextStatus(m.usage, width, warningThreshold(m.session), compactionThreshold(m.session, m.usage.ContextWindowTokens))
 }
 
 // approvalPanelView keeps the headline and the keys of the panel in the window:

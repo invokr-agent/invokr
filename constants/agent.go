@@ -60,6 +60,9 @@ Be brief: lead with results, include failures and skipped work, and do not resta
 	// terminal task can use, so a small model is not choosing among 23 tools
 	// of which 17 are noise.
 	MinimalToolPreset = "minimal"
+	// NoToolPreset is the tools-allowlist word for "advertise nothing"; it names
+	// no tool, so a name check must know it.
+	NoToolPreset = "none"
 )
 
 // DefaultToolQuotas caps how many times one run may call the tools whose value

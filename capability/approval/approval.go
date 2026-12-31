@@ -23,7 +23,10 @@ type Request struct {
 	// NetworkGrantable lets a standing grant answer Auto's network prompt.
 	NetworkGrantable bool
 	Paths            []string
-	PolicyChecked    bool
+	// DenyPaths are more names of the files in Paths. Only denials match them, so
+	// they never widen a grant beyond what the user was shown.
+	DenyPaths     []string
+	PolicyChecked bool
 	// Pinned marks a request raised by a turn nobody local started (a chat contact
 	// on a shared TUI). Only those may be answered remotely; the host's own
 	// requests belong to the human at the terminal.

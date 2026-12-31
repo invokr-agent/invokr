@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -30,6 +31,15 @@ func (s *stubCaller) RegisterNative(_ core.ToolSpec, _ core.NativeHandler) {}
 func (s *stubCaller) HandleCall(_ context.Context, call *core.ToolCall) (string, error) {
 	return "result:" + call.Name, nil
 }
+
+// classifyingStub is a stubCaller that also answers the shell read-only
+// classifier, as tools.Caller does.
+type classifyingStub struct {
+	stubCaller
+	verdict bool
+}
+
+func (c *classifyingStub) ShellCallMayChange(_ *core.ToolCall) bool { return c.verdict }
 
 func newStub(names ...string) *stubCaller {
 	specs := make([]core.ToolSpec, len(names))
@@ -90,6 +100,23 @@ func TestFilteredCallerEmptyAllowlist(t *testing.T) {
 	_, err := fc.HandleCall(context.Background(), &core.ToolCall{Name: "a"})
 	if err == nil {
 		t.Fatal("expected error for any tool with empty allowlist")
+	}
+}
+
+func TestFilteredCallerShellCallMayChange(t *testing.T) {
+	// A helper agent's reply order comes from this classifier: hidden, every
+	// shell line reads as a write and three `sleep 1` take three times as long.
+	fc := newFilteredCaller(&classifyingStub{stubCaller: *newStub("shell"), verdict: false}, []string{"shell"})
+	if fc.ShellCallMayChange(&core.ToolCall{Name: "shell", Arguments: json.RawMessage(`{"command":"ls -la"}`)}) {
+		t.Error("a provably read-only shell line must stay parallel in a helper agent")
+	}
+	plain := newFilteredCaller(newStub("shell"), []string{"shell"})
+	if !plain.ShellCallMayChange(&core.ToolCall{Name: "shell", Arguments: json.RawMessage(`{"command":"ls -la"}`)}) {
+		t.Error("a caller with no classifier cannot prove the line read-only")
+	}
+	refused := newFilteredCaller(&classifyingStub{stubCaller: *newStub("shell"), verdict: true}, []string{"shell"})
+	if !refused.ShellCallMayChange(&core.ToolCall{Name: "shell", Arguments: json.RawMessage(`{"command":"touch a"}`)}) {
+		t.Error("a write must still count as a change in a helper agent")
 	}
 }
 

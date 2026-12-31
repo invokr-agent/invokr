@@ -7,7 +7,8 @@ Package: `cmd/agentui/`. Framework: Bubble Tea v2 (`charm.land/bubbletea/v2`).
 `agentui.Run` checks whether stdin is a terminal. Terminal → full Bubble Tea
 program (alt screen). Not a terminal (pipes, tests) → `plain.go`: a line-based
 loop that prints tool events to **stderr** and the response to **stdout**, so
-the streams stay separable.
+the streams stay separable. That loop writes no escape codes: `writePlain`
+strips them, since a pipe has no terminal to paint for.
 
 ## The model (`model.go`)
 

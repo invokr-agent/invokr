@@ -268,6 +268,9 @@ func (s *Session) CompactNow(ctx context.Context) { s.runner.compactNow(ctx, s.s
 
 func (s *Session) CompactionThreshold() int { return s.runner.budget.compactThreshold() }
 
+// WarningThreshold is the context percent from which the model is warned.
+func (s *Session) WarningThreshold() int { return s.runner.budget.warningThreshold() }
+
 // CompactionEstimate reports roughly how many prompt tokens /compact would
 // reclaim: the span of the transcript compaction replaces with a summary,
 // measured with the same calibrated estimator the budget uses to decide when to

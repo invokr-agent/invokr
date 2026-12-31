@@ -29,7 +29,7 @@ func FuzzClassifyLine(f *testing.F) {
 		"GIT_EXTERNAL_DIFF='touch x #' git diff", "git -c core.pager=x log",
 		"x=1; echo $x", "printf -v y %s z; echo $y",
 		"cat <<'EOF'\na\nEOF", "ls ${x:=y}", "read a < f; echo $a", "echo hi >&2",
-		"find . -newer f", "git rev-parse --show-toplevel", "sort -k1 -t, f",
+		"find . -newer f", "git rev-parse --show-toplevel", "sort -k1 -t, f", "git ls-files -o --exclude-standard",
 	} {
 		f.Add(seed)
 	}

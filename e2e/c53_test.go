@@ -36,7 +36,7 @@ func TestC53_ReadFilePagesLargeFile(t *testing.T) {
 	snapshot := provider.Snapshot()
 
 	first := toolResultForCall(snapshot.CompletionRequests, "c53-read-1")
-	wantMarker := `[read_file: lines 1-2000 of 2500 (truncated); call again with {"offset":2001}]`
+	wantMarker := `[read: lines 1-2000 of 2500 (truncated); call again with {"offset":2001}]`
 	if !strings.HasPrefix(first, "line 1\n") || !strings.HasSuffix(first, wantMarker) {
 		t.Fatalf("first page = %.80q ... %.120q", first, first[max(len(first)-120, 0):])
 	}
@@ -48,7 +48,7 @@ func TestC53_ReadFilePagesLargeFile(t *testing.T) {
 	if !strings.HasPrefix(second, "line 2001\n") || !strings.HasSuffix(second, "line 2500\n") {
 		t.Fatalf("second page boundaries wrong: %.80q ... %.80q", second, second[max(len(second)-80, 0):])
 	}
-	if strings.Contains(second, "[read_file:") {
+	if strings.Contains(second, "[read:") {
 		t.Fatalf("complete second page carries a marker: %.120q", second[max(len(second)-120, 0):])
 	}
 	provider.AssertClean(t)

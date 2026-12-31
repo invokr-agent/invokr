@@ -21,11 +21,11 @@ func TestLineSimilarityVisitsEveryUTF8Byte(t *testing.T) {
 		{"", "x", 0},
 	} {
 		t.Run(tc.left+"/"+tc.right, func(t *testing.T) {
-			got := lineSimilarity([]string{tc.left}, []string{tc.right})
+			got := lineSimilarity([]string{tc.left}, []string{tc.right}, 0)
 			if math.Abs(got-tc.want) > 1e-9 {
 				t.Fatalf("similarity(%q, %q)=%v, want %v", tc.left, tc.right, got, tc.want)
 			}
-			if reverse := lineSimilarity([]string{tc.right}, []string{tc.left}); reverse != got {
+			if reverse := lineSimilarity([]string{tc.right}, []string{tc.left}, 0); reverse != got {
 				t.Fatalf("asymmetric similarity: %v versus %v", got, reverse)
 			}
 		})
@@ -47,7 +47,7 @@ func TestBlockAnchorRejectsDifferentUnicodeInterior(t *testing.T) {
 }
 
 func TestLineSimilarityRetainsWorkBound(t *testing.T) {
-	if got := lineSimilarity([]string{strings.Repeat("a", 2049)}, []string{strings.Repeat("b", 2049)}); got != 0 {
+	if got := lineSimilarity([]string{strings.Repeat("a", 2049)}, []string{strings.Repeat("b", 2049)}, 0); got != 0 {
 		t.Fatalf("oversized comparison scored %v", got)
 	}
 }

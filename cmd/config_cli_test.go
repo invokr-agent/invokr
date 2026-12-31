@@ -76,4 +76,7 @@ func TestConfigShowPrintsReadableDurations(t *testing.T) {
 	if !strings.Contains(out.String(), `"http_timeout": "10m0s"`) {
 		t.Fatalf("expected readable http_timeout, got %s", out.String())
 	}
+	if strings.Contains(out.String(), "context_compact_percent") {
+		t.Fatalf("automatic compaction shown as a percent: %s", out.String())
+	}
 }

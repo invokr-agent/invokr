@@ -815,7 +815,7 @@ const contextMeterWidth = 16
 // renderContextStatus is the footer's right-hand cell: "ctx ████░░░░ 12.4k / 128k".
 // It replaces the pre-redesign full-width bar plus "context: …" line, which
 // together took two rows above the input.
-func renderContextStatus(usage turn.TokenUsage, width, compactPercent int) string {
+func renderContextStatus(usage turn.TokenUsage, width, warningPercent, compactPercent int) string {
 	if !usage.Available && usage.ContextWindowTokens <= 0 {
 		return ""
 	}
@@ -825,7 +825,7 @@ func renderContextStatus(usage turn.TokenUsage, width, compactPercent int) strin
 		return label + " " + ui.Invokr.Muted.Render(formatTokensCompact(used)) // window unknown: no bare "?"
 	}
 	count := formatTokensCompact(used) + " / " + formatTokensCompact(usage.ContextWindowTokens)
-	style, fill := contextColors(contextPercent(usage), compactPercent)
+	style, fill := contextColors(contextPercent(usage), warningPercent, compactPercent)
 	barWidth := min(contextMeterWidth, width-ansi.StringWidth("ctx  "+count))
 	if barWidth < 4 {
 		return label + " " + style.Render(count)
@@ -833,11 +833,11 @@ func renderContextStatus(usage turn.TokenUsage, width, compactPercent int) strin
 	return label + " " + tuikit.NewMeter(barWidth, fill).View(int(contextPercent(usage)+0.5)) + " " + style.Render(count)
 }
 
-func contextColors(percent float64, compactPercent int) (lipgloss.Style, color.Color) {
+func contextColors(percent float64, warningPercent, compactPercent int) (lipgloss.Style, color.Color) {
 	switch {
 	case percent >= float64(compactPercent):
 		return ui.Invokr.Danger, ui.Invokr.Palette.Red
-	case percent >= constants.ContextWarningPercent:
+	case percent >= float64(warningPercent):
 		return ui.Invokr.Warn, ui.Invokr.Palette.Yellow
 	default:
 		return ui.Invokr.Info, ui.Invokr.Palette.Blue

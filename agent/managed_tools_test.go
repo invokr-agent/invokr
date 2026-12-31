@@ -135,13 +135,19 @@ func TestManagedBatchUsesTargetCapabilities(t *testing.T) {
 		ordered bool
 	}{
 		{`{"action":"run","name":"apply_patch","arguments":{}}`, true},
-		{`{"action":"run","name":"code_interpreter","arguments":{}}`, false},
+		{`{"action":"run","name":"code_interpreter","arguments":{}}`, true},
 		{`{"action":"enable","names":["code_interpreter"]}`, true},
 	} {
 		calls := []inference.ToolCall{{Name: "tools", Arguments: tc.args}, {Name: "shell", Arguments: `{}`}}
 		if p.batchNeedsOrder(calls) != tc.ordered {
 			t.Fatalf("ordering %s", tc.args)
 		}
+	}
+	if p.batchNeedsOrder([]inference.ToolCall{
+		{Name: "tools", Arguments: `{"action":"run","name":"read","arguments":{"path":"a.go"}}`},
+		{Name: "read", Arguments: `{"path":"b.go"}`},
+	}) {
+		t.Fatal("a managed run of a read-only tool must stay parallel")
 	}
 }
 

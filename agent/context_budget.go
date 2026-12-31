@@ -14,6 +14,7 @@ import (
 
 	"github.com/invokr-agent/invokr/constants"
 	"github.com/invokr-agent/invokr/platform/events"
+	"github.com/invokr-agent/invokr/tools/core"
 
 	inference "github.com/rivt-ai/go-inference-router"
 	"go.uber.org/zap"
@@ -181,8 +182,9 @@ func (b *contextBudget) elideFirst(ctx context.Context, sessionID string, messag
 	return reduced, b.plan(reduced, state.tokenEstimateScale, false), true
 }
 
+// warningThreshold is always below compactThreshold, whichever of the two is set.
 func (b *contextBudget) warningThreshold() int {
-	return cmp.Or(b.warningPercent, constants.ContextWarningPercent)
+	return min(cmp.Or(b.warningPercent, constants.ContextWarningPercent), b.compactThreshold()-1)
 }
 
 // compactThreshold is the configured percent, or else the window less an
@@ -341,7 +343,7 @@ func summaryFiles(segment []inference.Message, writes func(string) bool) string 
 			files["read"] = append(files["read"], readPaths(call)...)
 			if writes != nil && writes(call.Name) {
 				var args struct{ Path string }
-				_ = json.Unmarshal([]byte(call.Arguments), &args)
+				_ = json.Unmarshal(core.InnerArguments(call.Name, []byte(call.Arguments)), &args)
 				if args.Path != "" {
 					files["modified"] = append(files["modified"], args.Path)
 				}

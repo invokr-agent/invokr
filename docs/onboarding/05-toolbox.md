@@ -32,7 +32,7 @@ debounced by dir mtime. Plugins register as native tools under source
 enforced per the spec's `policy.approval` before every call.
 
 The repo ships one example plugin, `toolbox/browser_agent` (Python); there is
-no bundled-defaults mechanism — file reading is the native `read_file` tool
+no bundled-defaults mechanism — file reading is the native `read` tool
 (`tools/system/read_file/`), not a toolbox plugin.
 
 ## The namespace sandbox (Linux)

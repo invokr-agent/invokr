@@ -291,25 +291,26 @@ func underRoot(path, root string) bool {
 }
 
 // RelDisplayPath renders abs relative to the workspace root, in slash form, or
-// fallback when there is no root or abs sits outside it. It is the path shape
-// the write tools report and ask approval for.
-func (p Policy) RelDisplayPath(abs, fallback string) string {
+// abs itself when there is no root or it sits outside. It is the path shape the
+// write tools report and ask approval for. It never repeats the path as the model
+// wrote it: approval rules match this one, and one file has many spellings.
+func (p Policy) RelDisplayPath(abs string) string {
 	if p.Root == "" {
-		return fallback
+		return filepath.ToSlash(abs)
 	}
-	return relInsideAny([]string{p.Root}, abs, fallback)
+	return relInsideAny([]string{p.Root}, abs)
 }
 
 // relInsideAny renders abs relative to the first root containing it, in slash
-// form, or fallback when none does. It is the one place the display shape is
+// form, or abs itself when none does. It is the one place the display shape is
 // decided, for both the single-root and the all-roots view.
-func relInsideAny(roots []string, abs, fallback string) string {
+func relInsideAny(roots []string, abs string) string {
 	for _, root := range roots {
 		if rel, ok := fsutil.RelInside(root, abs); ok {
 			return filepath.ToSlash(rel)
 		}
 	}
-	return fallback
+	return filepath.ToSlash(abs)
 }
 
 func (p Policy) ReadOnlyRoot(path string) (string, bool) {

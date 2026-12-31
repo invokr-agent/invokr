@@ -79,7 +79,7 @@ func CommonDir(paths []string) string {
 
 func grantPattern(scope string) string {
 	home, _ := os.UserHomeDir()
-	if scope = cleanAbsPath(scope); scope == "" || scope == filepath.Dir(scope) || scope == cleanAbsPath(home) {
+	if scope = cleanAbsPath(scope); scope == "" || strings.Contains(scope, "*") || scope == filepath.Dir(scope) || scope == cleanAbsPath(home) {
 		return ""
 	}
 	return scope + "/*"

@@ -146,6 +146,9 @@ type ToolPayload struct {
 	Output string `json:"output,omitempty"`
 }
 
+// FileChange is a file's whole text before and after the write a tool call made.
+type FileChange struct{ CallID, Before, After string }
+
 type AuditPayload struct {
 	Action  string         `json:"action,omitempty"`
 	Tool    string         `json:"tool,omitempty"`
@@ -155,6 +158,9 @@ type AuditPayload struct {
 	Outcome string         `json:"outcome,omitempty"`
 	Error   string         `json:"error,omitempty"`
 	Details map[string]any `json:"details,omitempty"`
+	// Change lets the transcript draw the diff that was really made. It stays in
+	// the process: never in a log, a session file or a wire format.
+	Change *FileChange `json:"-"`
 }
 
 type RecallPayload struct {

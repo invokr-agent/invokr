@@ -43,8 +43,10 @@ that import without a cycle).
    `clients.Client` (streaming, stall watchdog). Plain-text reply deltas are
    streamed to the UI; JSON/tool-call output is not.
 5. **Interpretation.** `TurnProcessor.Process` looks at the completion:
-   - native tool calls → executed concurrently (max 4), results reassembled in
-     call order, each guarded by approval and panic recovery;
+   - native tool calls → executed concurrently (max 4) when they all only read;
+     when one may change something they instead run one at a time in the emitted
+     order. Results are reassembled in call order, each guarded by approval and
+     panic recovery;
    - tagged-JSON (`<|tool_call>` blocks / `{"type":"reply",…}`) for providers
      without native tool calling;
    - a final reply ends the loop.

@@ -126,8 +126,9 @@ func checkProvider(ctx context.Context, p config.ProviderConfig) ([]string, chec
 	if err != nil {
 		return nil, checkResult{"provider", "fail", fmt.Sprintf("invalid base_url %q: %v", p.BaseURL, err), fixURL}
 	}
-	if p.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+p.APIKey)
+	key := p.APIKeyFor(p.BaseURL)
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
 	}
 	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
 	if err != nil {
@@ -135,7 +136,11 @@ func checkProvider(ctx context.Context, p config.ProviderConfig) ([]string, chec
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, checkResult{"provider", "fail", fmt.Sprintf("%s returned %s", url, resp.Status), "check provider.api_key and that base_url points at an OpenAI-compatible /v1 endpoint"}
+		remedy := "check provider.api_key, INVOKR_PROVIDER_API_KEY or that base_url points at an OpenAI-compatible /v1 endpoint"
+		if key == "" && config.OpenAIKeyUnused(p.BaseURL) && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
+			remedy = clients.UnusedOpenAIKeyHint
+		}
+		return nil, checkResult{"provider", "fail", fmt.Sprintf("%s returned %s", url, resp.Status), remedy}
 	}
 	var payload struct {
 		Data []struct {

@@ -13,6 +13,7 @@ import (
 
 	"github.com/invokr-agent/invokr/capability/approval"
 	"github.com/invokr-agent/invokr/capability/syntax"
+	"github.com/invokr-agent/invokr/constants"
 	"github.com/invokr-agent/invokr/tools/core"
 	lspsystem "github.com/invokr-agent/invokr/tools/system/lsp"
 	mcpsystem "github.com/invokr-agent/invokr/tools/system/mcp"
@@ -82,6 +83,9 @@ type Services struct {
 	NewAgentSession func() (Services, error)
 	Commands        CommandBackend
 	Grants          *approval.Store
+	// ToolSpecs is what the built tool layer registered, so the CLI can refuse
+	// a mistyped --tools or --allow before a turn runs.
+	ToolSpecs []core.ToolSpec
 	// ServerProblem describes why the start-up probe of the model server
 	// failed, in user words; empty when it answered. The run still starts,
 	// so a server that comes up a moment later just works.
@@ -147,6 +151,7 @@ func Bootstrap(app config.AppConfig, opts Options) (*Runtime, error) {
 		Logs: opts.LogBuffer, LogView: opts.LogView, NewChatSession: newChatSession,
 		Commands:      layer.commandService(session.SessionID(), memoryManager, newChatSession),
 		Grants:        newStandingGrants(backgroundCtx, app, session, eventDispatcher, l, opts.Policy),
+		ToolSpecs:     toolCaller.Specs(),
 		ServerProblem: serverProblem,
 	}
 	services.NewAgentSession = func() (Services, error) {
@@ -197,9 +202,11 @@ func newProvider(app config.AppConfig, opts Options, l *zap.Logger) (*clients.Cl
 	var provider *clients.Client
 	spec := routerSpec(app.Provider.Router)
 	if app.Provider.Router.Enabled() {
+		applyMainCredential(&spec, app.Provider)
 		provider = clients.NewRouterClient(spec, app.Provider.HTTPTimeout, app.Provider.MaxRetries)
 	} else {
-		provider = clients.NewClientWithSettings(app.Provider.BaseURL, app.Provider.APIKey, app.Provider.HTTPTimeout, app.Provider.MaxRetries)
+		key := app.Provider.APIKeyFor(app.Provider.BaseURL)
+		provider = clients.NewClientWithSettings(app.Provider.BaseURL, key, app.Provider.HTTPTimeout, app.Provider.MaxRetries)
 	}
 	provider.SetStallTimeout(app.Provider.StallTimeout)
 	source := explicitModelSource(opts)
@@ -261,6 +268,35 @@ func withProfileSampling(agent config.AgentConfig, provider config.RouterProvide
 	}
 	agent.TemperatureDisabled = agent.TemperatureDisabled || disabled
 	return agent
+}
+
+// applyMainCredential hands the provider the active profile selects the credential
+// resolved for the main address. A table seeded from an old single-provider file
+// repeats that address, so that entry keeps working; an entry naming its own address
+// keeps its own credential instead, so the main key never follows it to another
+// server, and a profile entry that already names a credential is left alone.
+func applyMainCredential(spec *clients.RouterSpec, p config.ProviderConfig) {
+	id, ok := spec.ActiveProfile()
+	if !ok {
+		return
+	}
+	name := spec.Profiles[id].Provider
+	entry, defined := spec.Providers[name]
+	key := p.APIKeyFor(p.BaseURL)
+	if !defined || key == "" || !entryTakesMainKey(entry, p.BaseURL) {
+		return
+	}
+	entry.APIKey = key
+	spec.Providers[name] = entry
+}
+
+// entryTakesMainKey reports whether a table entry may receive the main credential:
+// an in-process provider serving the main address that names no credential of its
+// own. An entry naming no address is not the main server, so the main key never
+// reaches a provider process that needs its own credential.
+func entryTakesMainKey(entry clients.RouterProvider, main string) bool {
+	return entry.Type == "openai-compatible" && entry.APIKey == "" && entry.APIKeyEnv == "" &&
+		clients.Root(entry.BaseURL) == clients.Root(main)
 }
 
 func routerSpec(cfg config.RouterConfig) clients.RouterSpec {
@@ -414,6 +450,38 @@ func loadAgentRegistry(dir string, l *zap.Logger) agentdef.Registry {
 		return agentdef.EmptyRegistry()
 	}
 	return reg
+}
+
+// ValidateToolNames refuses a --tools word the command line named that is no
+// tool: a typo there costs a tool silently, and a script never sees it. Only
+// flag values reach here — a list from config.json or INVOKR_TOOLS may name a
+// tool installed on another machine. Presets expand in config, and an MCP
+// server registers its tools on its own clock, so both count as valid.
+func ValidateToolNames(flagged []string, live []string, app config.AppConfig) error {
+	if len(flagged) == 0 {
+		return nil
+	}
+	valid := append(slices.Clone(live), constants.MinimalToolPreset, constants.NoToolPreset)
+	slices.Sort(valid)
+	for _, name := range flagged {
+		tool := strings.TrimSpace(name)
+		if tool == "" || slices.Contains(valid, tool) || mcpToolNamed(tool, app) {
+			continue
+		}
+		return fmt.Errorf("no tool %q; there are: %s", tool, strings.Join(valid, ", "))
+	}
+	return nil
+}
+
+// mcpToolNamed reports a name an MCP server would register once it answers,
+// so a slow or down server cannot turn a correct name into a typo.
+func mcpToolNamed(name string, app config.AppConfig) bool {
+	for server := range app.MCP.Servers {
+		if strings.HasPrefix(name, mcpsystem.ToolNamePrefix(server)) {
+			return true
+		}
+	}
+	return false
 }
 
 // logUnknownAgentTools performs a best-effort startup audit of agent definition

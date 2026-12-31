@@ -418,7 +418,7 @@ func plainContextText(session turn.Session, _ []string) string {
 	}
 	breakdown := usageBreakdownOf(usage, contextBreakdown(session))
 	return usagePlainText(usage, breakdown, usageGroups(breakdown), compactionEstimate(session),
-		compactionThreshold(session, usage.ContextWindowTokens))
+		warningThreshold(session), compactionThreshold(session, usage.ContextWindowTokens))
 }
 
 func plainToolsText(session turn.Session, _ []string) string {
@@ -463,7 +463,7 @@ func runContextCommand(m *model, _ string, _ []string) tea.Cmd {
 	if !ok || !usage.Available {
 		m.commandMessage(noUsageYet)
 	} else {
-		m.openUsagePanel(usage, usageBreakdownOf(usage, contextBreakdown(m.session)), compactionThreshold(m.session, usage.ContextWindowTokens))
+		m.openUsagePanel(usage, usageBreakdownOf(usage, contextBreakdown(m.session)), warningThreshold(m.session), compactionThreshold(m.session, usage.ContextWindowTokens))
 	}
 	return nil
 }
@@ -532,6 +532,13 @@ func compactionThreshold(session turn.Session, window int64) int {
 		return source.CompactionThreshold()
 	}
 	return constants.ContextCompactThreshold(window)
+}
+
+func warningThreshold(session turn.Session) int {
+	if source, ok := session.(interface{ WarningThreshold() int }); ok {
+		return source.WarningThreshold()
+	}
+	return constants.ContextWarningPercent
 }
 
 // contextBreakdownSource is the optional session capability behind the

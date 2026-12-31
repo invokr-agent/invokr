@@ -877,7 +877,7 @@ func TestRenderContextStatus(t *testing.T) {
 		{name: "overflow", used: 1100, style: ui.Invokr.Danger, count: "1.1k / 1k"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			status := renderContextStatus(turn.TokenUsage{Available: true, ContextWindowTokens: 1000, LatestPromptTokens: tc.used}, 80, 80)
+			status := renderContextStatus(turn.TokenUsage{Available: true, ContextWindowTokens: 1000, LatestPromptTokens: tc.used}, 80, 70, 80)
 			// The meter is drawn by tuikit.Meter, so assert on the visible cell
 			// count and on the label's style, not on the fill's escape codes.
 			if got := strings.Count(ansi.Strip(status), "█") + strings.Count(ansi.Strip(status), "░"); got != contextMeterWidth {
@@ -892,15 +892,15 @@ func TestRenderContextStatus(t *testing.T) {
 		})
 	}
 
-	unknown := ansi.Strip(renderContextStatus(turn.TokenUsage{Available: true, LatestPromptTokens: 100}, 80, 80))
+	unknown := ansi.Strip(renderContextStatus(turn.TokenUsage{Available: true, LatestPromptTokens: 100}, 80, 70, 80))
 	if unknown != "ctx 100" {
 		t.Fatalf("unknown window status = %q", unknown)
 	}
-	if got := renderContextStatus(turn.TokenUsage{}, 80, 80); got != "" {
+	if got := renderContextStatus(turn.TokenUsage{}, 80, 70, 80); got != "" {
 		t.Fatalf("unavailable usage rendered a status: %q", got)
 	}
 	// A pane too narrow for the meter keeps the numbers and drops the bar.
-	narrow := renderContextStatus(turn.TokenUsage{Available: true, ContextWindowTokens: 1000, LatestPromptTokens: 500}, 14, 80)
+	narrow := renderContextStatus(turn.TokenUsage{Available: true, ContextWindowTokens: 1000, LatestPromptTokens: 500}, 14, 70, 80)
 	if ansi.StringWidth(narrow) > 14 {
 		t.Fatalf("narrow status width = %d, want <= 14: %q", ansi.StringWidth(narrow), narrow)
 	}

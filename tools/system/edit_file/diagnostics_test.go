@@ -20,7 +20,7 @@ func TestNotFoundPrefersMarkdownOverCSVPrefix(t *testing.T) {
 }
 
 func TestNotFoundDifferencePrecedesContext(t *testing.T) {
-	err := notFoundError("before\nvalue = \"hello\"\nafter\n", "value = `hello`")
+	err := notFoundError("before\nvalue = \"hello\"\nafter\n", "value = `hello`", false)
 	got := err.Error()
 	difference, context := strings.Index(got, "first difference"), strings.Index(got, "\nbefore\n")
 	if difference < 0 || context < 0 || difference > context {

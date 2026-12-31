@@ -445,6 +445,7 @@ func (g *OpenAIModelGateway) parseGiveUpAnswer(ctx context.Context, sessionID st
 	output, err := g.completeOnce(ctx, summary, sessionID, true, true)
 	if err == nil && strings.TrimSpace(output.content) != "" {
 		output.toolCalls = nil
+		output.gaveUp = true
 		return output
 	}
 	if err != nil {

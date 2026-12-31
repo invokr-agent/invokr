@@ -90,9 +90,10 @@ var commandRules = map[string]commandRule{
 	// gofmt is read-only unless it rewrites in place.
 	"gofmt": {ReadFlags: []string{"-l", "-d", "-e", "-s"}},
 
-	// --no-index reads any path, outside the workspace too; --ext-diff and
-	// --textconv run configured helpers; help can launch a browser or viewer.
-	"git": {Readonly: []string{"status", "diff", "show", "log", "rev-parse"}, Network: []string{"fetch", "pull", "clone"}, WriteFlags: []string{"--output", "--no-index", "--ext-diff", "--textconv"}},
+	// ls-files only reports the index and the working tree. --no-index reads any
+	// path, outside the workspace too; --ext-diff and --textconv run configured
+	// helpers; help can launch a browser or viewer.
+	"git": {Readonly: []string{"status", "diff", "show", "log", "rev-parse", "ls-files"}, Network: []string{"fetch", "pull", "clone"}, WriteFlags: []string{"--output", "--no-index", "--ext-diff", "--textconv"}},
 	// go's WriteFlags exist because `go env -w/-u` persists config.
 	// -vettool and -toolexec run arbitrary binaries, so they demote (#318).
 	"go": {Readonly: []string{"version", "list", "vet", "env"}, WriteFlags: []string{"-w", "-u", "-vettool", "-toolexec"}},
@@ -189,6 +190,28 @@ func argEscapesWorkspace(arg string) bool {
 // --output=/tmp/x` demotes but `--output-indicator-new=+` does not.
 func hasWriteFlag(args, writeFlags []string) bool {
 	return slices.ContainsFunc(args, func(arg string) bool { return slices.Contains(writeFlags, flagName(arg)) })
+}
+
+// lsFilesKnownFlags are the git ls-files options that only change which
+// index entries get listed. ls-files also has options whose value is a file
+// it reads (`-X`, `--exclude-from`) or a path it acts on, and git abbreviates
+// long options, so only this fixed list is safe; every other option, including
+// combined short ones like `-mo`, stays on the tier that asks.
+var lsFilesKnownFlags = []string{"-c", "--cached", "-d", "--deleted", "-m", "--modified", "-o", "--others", "-i", "--ignored", "-s", "--stage", "-u", "--unmerged", "-k", "--killed", "-t", "-v", "-z", "--exclude-standard", "--full-name", "--directory", "--no-empty-directory", "--eol", "--deduplicate", "--error-unmatch", "--abbrev"}
+
+// lsFilesOptionsAreKnown reports whether every ls-files option before `--`
+// is listed above. `--` ends the options; what follows is paths. A long
+// option carries its value after `=`, so compare the flag name.
+func lsFilesOptionsAreKnown(args []string) bool {
+	for _, arg := range args {
+		if arg == "--" {
+			return true
+		}
+		if strings.HasPrefix(arg, "-") && !slices.Contains(lsFilesKnownFlags, flagName(arg)) {
+			return false
+		}
+	}
+	return true
 }
 
 func flagName(arg string) string {

@@ -94,7 +94,7 @@ func TestRootedReadPrototypeStableContracts(t *testing.T) {
 			}
 		})
 	}
-	window, err := ReadLineWindow(filepath.Join(root, "dir/file.txt"), 2, 1, 0)
+	window, err := ReadLineWindow(t.Context(), filepath.Join(root, "dir/file.txt"), 2, 1, 1024)
 	if err != nil || window.Text != "second\r\n" || window.Total != 2 {
 		t.Fatalf("existing paging contract: %+v, %v", window, err)
 	}

@@ -54,7 +54,8 @@ user input
 
 `AgentConfig.MaxTurns` bounds the loop. Token usage is accumulated in the runner.
 Native tool calls from one model response execute concurrently while results retain
-their original order. Repeated identical call sets trigger a model nudge instead of
+their original order, unless one call may change something: then the reply runs one
+call at a time in the order the model emitted it. Repeated identical call sets trigger a model nudge instead of
 burning the remaining turn budget. At the turn limit, the runner makes one final
 tool-disabled request for a best-effort answer while preserving the tool-outcome ledger.
 Tool-call parse failures use `clients.ErrToolCallParseFailed` for typed retry handling.

@@ -89,8 +89,8 @@ func TestAgentConfigDefaultsAndEnvOverrides(t *testing.T) {
 
 func TestAgentDefaultsIncludeRequestTokenCap(t *testing.T) {
 	cfg := AppConfig{}.WithDefaults().Agent
-	if cfg.ContextCompactPercent != 99 {
-		t.Fatalf("ContextCompactPercent = %d, want 99", cfg.ContextCompactPercent)
+	if cfg.ContextCompactPercent != 0 || cfg.ContextWarningPercent != 0 {
+		t.Fatalf("context percents = %d/%d, want both unset (0) so the reserve-based threshold applies", cfg.ContextCompactPercent, cfg.ContextWarningPercent)
 	}
 	if cfg.MaxRequestTokens != constants.DefaultAgentMaxRequestTokens {
 		t.Fatalf("MaxRequestTokens = %d, want the default backstop %d", cfg.MaxRequestTokens, constants.DefaultAgentMaxRequestTokens)

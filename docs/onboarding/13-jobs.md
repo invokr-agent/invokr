@@ -64,4 +64,9 @@ quota on shell or schedule calls.
   services exist.
 - `--fail-on-tool-error` makes a run with any tool failure exit non-zero and
   records `error: N tool failure(s)`.
+- A run cut off by a budget limit records `error: run not finished: <reason>`
+  and exits non-zero; the same status appears when the model gave no answer or
+  the server kept rejecting its tool calls. Its text is still what you get:
+  `jobs run` prints it on stdout (an empty answer prints nothing), and the TUI
+  notice shows it under the `job <name> completed: ...` line.
 - Job IDs are UUIDs; `rm`/`run` accept names too (`GetByName`).

@@ -99,6 +99,27 @@ func TestPolicyTiers(t *testing.T) {
 		{"ls && git commit -m x", shellTierWrite, "git is a write command"},
 		{"git fetch", shellTierNetwork, "git is a network command"},
 		{"git fetch && chmod +x x", shellTierNetwork, "git is a network command"},
+		// ls-files only reports the index and the worktree; what writes around
+		// it still decides the tier.
+		{"git ls-files | head -20", shellTierReadonly, ""},
+		{"git ls-files --exclude-standard -z -- .", shellTierReadonly, ""},
+		{"git ls-files > out.txt", shellTierWrite, "redirects output to a file"},
+		{"git ls-files --output=x", shellTierWrite, "git is a write command"},
+		{"git ls-files -X ../x", shellTierWrite, "git is a write command"},
+		// Anything outside the listed ls-files options asks: git abbreviates
+		// long options and attaches short values, so `--exclude-f` and `-oX`
+		// read a pattern file today.
+		{"git ls-files -o --exclude-f=../x", shellTierWrite, "git is a write command"},
+		{"git ls-files -oX../x", shellTierWrite, "git is a write command"},
+		{"git ls-files -oX ../x", shellTierWrite, "git is a write command"},
+		{"git ls-files -o --exclude-per-d=x", shellTierWrite, "git is a write command"},
+		// Combined short options are not listed, so they ask even though `-mo`
+		// on its own is harmless.
+		{"git ls-files -mo", shellTierWrite, "git is a write command"},
+		{"git ls-files -m -o --exclude-standard", shellTierReadonly, ""},
+		// After `--` every argument is a path, never an option.
+		{"git ls-files -- -X", shellTierReadonly, ""},
+		{"git update-index --refresh", shellTierWrite, "git is a write command"},
 		{"sort -o out f", shellTierWrite, "sort is a write command"},
 		{"find . -delete", shellTierWrite, "find is a write command"},
 		{"cat /etc/passwd", shellTierWrite, "cat is a write command"},

@@ -15,7 +15,7 @@ import (
 // boundary rather than a guess at it.
 const (
 	readDefaultLineLimit = 2000
-	readMaxBytes         = 256 << 10
+	readMaxBytes         = 31000
 )
 
 func readPage(t *testing.T, root, path string, offset int) string {
@@ -39,7 +39,7 @@ func readPage(t *testing.T, root, path string, offset int) string {
 // splitMarker separates the file content from the trailing continuation
 // marker, which is the boundary a model has to get right to quote context.
 func splitMarker(text string) (content, marker string) {
-	idx := strings.Index(text, "[read_file: lines ")
+	idx := strings.Index(text, "[read: lines ")
 	if idx < 0 {
 		return text, ""
 	}
@@ -49,7 +49,7 @@ func splitMarker(text string) (content, marker string) {
 func numberedFile(lines int) string {
 	var b strings.Builder
 	for i := 1; i <= lines; i++ {
-		fmt.Fprintf(&b, "line %d content\n", i)
+		fmt.Fprintf(&b, "line %d\n", i)
 	}
 	return b.String()
 }
@@ -154,25 +154,13 @@ func tailOf(s string) string {
 	return "…" + s[len(s)-60:]
 }
 
-// A line past the scanner cap fails the whole read rather than returning a
-// split line — which keeps Marker()'s "always ends with a terminator" claim
-// true, at the cost of minified files being unreadable. Characterized here so
-// the trade-off is visible if anyone revisits the cap.
-func TestReadFileRejectsLineOverScannerCap(t *testing.T) {
+// A line too long for any result comes back cut, with a note that is not part
+// of the file and gives the line's real length.
+func TestReadFileCutsLineOverScannerCap(t *testing.T) {
 	root := t.TempDir()
 	mustWriteFile(t, filepath.Join(root, "min.js"), strings.Repeat("x", (5<<20)+16)+"\n")
-
-	encoded, err := json.Marshal(map[string]any{"paths": []string{"min.js"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, callErr := newApplyPatchTestCaller(t, root).HandleCall(
-		context.Background(), &core.ToolCall{Name: "read", Arguments: encoded})
-	if callErr == nil {
-		t.Fatal("expected an over-long line to be rejected")
-	}
-	if !strings.Contains(callErr.Error(), "line longer than") {
-		t.Fatalf("error does not say why the read failed: %v", callErr)
+	if page := readPage(t, root, "min.js", 0); len(page) > readMaxBytes || !strings.HasSuffix(page, "x\n[line 1 is 5242897 bytes long; the rest of it is left out; to go on, in shell: sed -n 1p -- 'min.js' | cut -b 30511-45765]") {
+		t.Fatalf("%d bytes, ends with %q", len(page), tailOf(page))
 	}
 }
 

@@ -74,7 +74,7 @@ func TestAuthorizeOutsideReadsAsksOnceWithGrantScope(t *testing.T) {
 
 func TestOutsideGrantScope(t *testing.T) {
 	home, _ := os.UserHomeDir()
-	for scope, want := range map[string]string{"/src/other": "/src/other/*", "/": "", home: ""} {
+	for scope, want := range map[string]string{"/src/a*b": "", "/src/other": "/src/other/*", "/": "", home: ""} {
 		if got := grantPattern(scope); got != want {
 			t.Fatalf("grantPattern(%q) = %q, want %q", scope, got, want)
 		}

@@ -213,12 +213,16 @@ func lookupJob(ctx context.Context, store *jobs.Store, arg string) (jobs.Job, er
 	return job, err
 }
 
+// runJobFn runs one job now; a seam so tests can drive `jobs run` without
+// bootstrapping a full runtime.
+var runJobFn = jobrun.RunJob
+
 func newJobsRunCmd(app *config.AppConfig) *cobra.Command {
 	var failOnToolError bool
 	cmd := &cobra.Command{
 		Use:   "run <id-or-name>",
 		Short: "Execute one job now, the way cron would",
-		Long:  "This is what the installed crontab entry calls. Running it by hand is\nthe way to test a job without waiting for its schedule; it uses the\njob's own approval policy and times out after 30 minutes.",
+		Long:  "This is what the installed crontab entry calls. Running it by hand is\nthe way to test a job without waiting for its schedule; it uses the\njob's own approval policy and times out after 30 minutes. The answer\ngoes to stdout, so cron mails it; errors stay on stderr.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return withJobsStore(cmd, app, func(ctx context.Context, store *jobs.Store) error {
@@ -230,7 +234,15 @@ func newJobsRunCmd(app *config.AppConfig) *cobra.Command {
 				// the logger here only reports RecordRun bookkeeping failures.
 				runCtx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 				defer cancel()
-				return jobrun.RunJob(runCtx, *app, store, job, zap.NewNop(), failOnToolError)
+				// The answer goes to stdout even when the run then ends with an
+				// error, so cron mails whatever the job managed to say.
+				answer, err := runJobFn(runCtx, *app, store, job, zap.NewNop(), failOnToolError)
+				if answer != "" {
+					if _, werr := fmt.Fprintln(cmd.OutOrStdout(), answer); werr != nil {
+						return errors.Join(err, werr)
+					}
+				}
+				return err
 			})
 		},
 	}

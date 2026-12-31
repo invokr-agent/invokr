@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/invokr-agent/invokr/config"
 	inference "github.com/rivt-ai/go-inference-router"
 )
 
@@ -21,12 +22,33 @@ var errorWording = map[inference.Kind]string{
 	inference.KindProtocol:       "The model server sent a reply invokr couldn't read%s.",
 }
 
+// UnusedOpenAIKeyHint is the next step when a server wants a key and the only one
+// set is OPENAI_API_KEY, which was not sent.
+const UnusedOpenAIKeyHint = "No API key was sent: OPENAI_API_KEY is only used for OpenAI's own address. Set INVOKR_PROVIDER_API_KEY for this server, or see `invokr provider`."
+
+// unusedOpenAIKeyError marks a refused request that UnusedOpenAIKeyHint explains.
+type unusedOpenAIKeyError struct{ error }
+
+func (e unusedOpenAIKeyError) Unwrap() error { return e.error }
+
+// markUnusedOpenAIKey wraps err when the server refused a request that carried no
+// key while OPENAI_API_KEY is set.
+func (c *Client) markUnusedOpenAIKey(err error) error {
+	entry := c.activeEntry()
+	if !inference.IsKind(err, inference.KindAuth) || entry.Type != compatProviderType ||
+		c.APIKey != "" || entry.APIKey != "" || entry.APIKeyEnv != "" || !config.OpenAIKeyUnused(entry.BaseURL) {
+		return err
+	}
+	return unusedOpenAIKeyError{err}
+}
+
 // DescribeError restates a model call failure as one line a user can act on:
 // what went wrong in plain words, then what to check. The router's own text
 // (profile name, error kind, the Go transport chain) is for logs, not for the
 // transcript. Errors that are not provider failures pass through unchanged.
 func DescribeError(err error) string {
 	var provider *inference.Error
+	var unusedKey unusedOpenAIKeyError
 	switch {
 	case err == nil:
 		return ""
@@ -37,6 +59,8 @@ func DescribeError(err error) string {
 			return fmt.Sprintf("Can't reach the model server at %s. Is it running? Check provider.base_url, or run `invokr doctor`.", host)
 		}
 		return "Lost the connection to the model server mid-reply. Send the message again once it is back."
+	case errors.As(err, &unusedKey):
+		return fmt.Sprintf("The model server refused access%s. %s", errorDetail(provider), UnusedOpenAIKeyHint)
 	case provider.Kind == inference.KindAuth && provider.Status == 403:
 		return fmt.Sprintf("The model server refused access%s. Check that the API key for this provider may use this model.", errorDetail(provider))
 	case provider.Kind == inference.KindInvalidRequest && provider.Status == 404:

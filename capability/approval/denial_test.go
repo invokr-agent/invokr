@@ -223,3 +223,93 @@ func ruleWord(deny bool) string {
 	}
 	return "grant"
 }
+
+// The strict wildcard keeps a grant from covering too much. In a denial it would
+// do the opposite and let the odd name through.
+func TestDenyWildcardCoversEveryFileName(t *testing.T) {
+	odd := []string{"docs/é.txt", "docs/a b.txt", "docs/a\nb.txt", "docs/\xff.txt", "docs/a .. b.txt"}
+	for _, char := range ";&|<>$`\\\r" {
+		odd = append(odd, "docs/"+string(char)+".txt")
+	}
+	decide := func(g Grant, path string) (Decision, bool) {
+		store := newTestStore(t)
+		g.Tool = "edit"
+		mustAdd(t, store, g)
+		return store.Decide(Request{Tool: "edit", Subject: path, SubjectIsPathList: true, Paths: []string{path}})
+	}
+	for _, path := range odd {
+		for _, pattern := range []string{"docs/*", "docs/*.txt"} {
+			if d, ok := decide(denial(t, pattern), path); !ok || d.Approved {
+				t.Errorf("deny %s misses %q", pattern, path)
+			}
+			if _, ok := decide(testGrant(t, pattern), path); ok && path != "docs/a b.txt" {
+				t.Errorf("allow %s covers %q", pattern, path)
+			}
+		}
+	}
+	for _, tc := range []struct {
+		pattern, path string
+		denied        bool
+	}{
+		{"docs/secret*", "docs/secrets.txt", true},
+		{"docs/*.env", "docs/a.env.b.env", true},
+		{"./docs/a.txt", "docs/a.txt", true},
+		{"docs//a.txt", "docs/a.txt", true},
+		{"./docs//*", "docs/é.txt", true},
+		{"docs/*", "docs/../open.txt", false},
+		{"docs/*.txt", "docs/a.md", false},
+		{"docs/a.txt", "docsxa.txt", false},
+		{"docs/*", "other/docs/a.txt", false},
+	} {
+		if _, denied := decide(denial(t, tc.pattern), tc.path); denied != tc.denied {
+			t.Errorf("deny %s, %s: denied = %v", tc.pattern, tc.path, denied)
+		}
+		if _, ok := decide(testGrant(t, tc.pattern), tc.path); ok && tc.denied {
+			t.Errorf("allow %s covers %s", tc.pattern, tc.path)
+		}
+	}
+}
+
+func TestDenyWildcardCoversTheWholeCommandLine(t *testing.T) {
+	for line, denied := range map[string]bool{
+		"git push": true, "git push origin": true, "git push; ls": true, "git push && echo é": true, "git push\nls": true,
+		"git pushx": false, "git pull": false,
+	} {
+		store := newTestStore(t)
+		mustAdd(t, store, denial(t, "git push*"))
+		if _, ok := store.Decide(Request{Tool: "shell", Subject: line}); ok != denied {
+			t.Errorf("deny, %q: %v", line, ok)
+		}
+		store = newTestStore(t)
+		mustAdd(t, store, testGrant(t, "git push*"))
+		if _, ok := store.Decide(Request{Tool: "shell", Subject: line}); ok != (line == "git push" || line == "git push origin") {
+			t.Errorf("allow, %q: %v", line, ok)
+		}
+	}
+}
+
+// A caller may pass a name on as the model wrote it, so a denial matches as it
+// is written and in its short form, whichever place the name has in the call.
+func TestDenyMatchesTheRuleAsWritten(t *testing.T) {
+	for _, tc := range []struct {
+		pattern string
+		paths   []string
+	}{
+		{"docs/", []string{"docs/", "docs"}},
+		{"https://evil.com/*", []string{"https://evil.com/a", "https:/evil.com/a"}},
+		{"./secret/*", []string{"./secret/a", "secret/a"}},
+		{"docs/.*", []string{"docs/.env", "docs/..", "docs/../a"}},
+	} {
+		for _, path := range tc.paths {
+			for _, paths := range [][]string{{path}, {path, "zz"}, {"zz", path}, {"yy", "zz", path}} {
+				store := newTestStore(t)
+				g := denial(t, tc.pattern)
+				g.Tool = "mcp"
+				mustAdd(t, store, g)
+				if d, ok := store.Decide(Request{Tool: "mcp", Subject: paths[0], Paths: paths}); !ok || d.Approved {
+					t.Errorf("deny %s misses %q", tc.pattern, paths)
+				}
+			}
+		}
+	}
+}

@@ -307,6 +307,19 @@ func Authorize(ctx context.Context, approver Approver, req Request, ask bool) (b
 	return true, decisionError(req, decision)
 }
 
+// CheckDenied refuses req for a standing denial alone; it approves nothing and
+// asks nobody. Without a session policy there is none to check.
+func CheckDenied(ctx context.Context, req Request) error {
+	s, ok := ctx.Value(callKey{}).(*callState)
+	if !ok {
+		return nil
+	}
+	if d, denied := s.denial(req); denied {
+		return decisionError(req, d)
+	}
+	return nil
+}
+
 func decisionError(req Request, d Decision) error {
 	if !d.Approved {
 		return &DeniedError{Tool: req.Tool, Reason: d.Reason}
