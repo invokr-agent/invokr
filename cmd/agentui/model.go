@@ -392,7 +392,8 @@ func (m *model) updateCommandResult(msg commandResultMsg) (tea.Model, tea.Cmd) {
 
 func (m *model) updateWindowSize(msg tea.WindowSizeMsg) (tea.Model, tea.Cmd) {
 	m.width, m.height = msg.Width, msg.Height
-	m.input.SetWidth(max(20, m.mainWidth()-4))
+	box := inputBox(m.mainWidth())
+	m.input.SetWidth(box.GetWidth() - box.GetHorizontalFrameSize()) // wider, and the box wraps the rows again
 	m.help.SetWidth(max(20, m.mainWidth()))
 	m.syncChatViewport(true)
 	m.syncLogViewport()
