@@ -20,6 +20,7 @@ func TestD06_ContextWarningAndCompaction(t *testing.T) {
 	)
 	home := newHome(t, "")
 	home.app.Provider.ContextWindowTokens = 4_400 // usable window; no summarizer headroom comes off it (#577)
+	home.app.Agent.ContextCompactPercent = 99     // the window above is tuned to this point; automatic compacts at 80 % here
 	for i := 1; i <= 3; i++ {
 		mustWrite(t, filepath.Join(home.workspace, "d06-large-"+string(rune('0'+i))+".txt"), strings.Repeat(string(rune('a'+i)), 6_000))
 	}
